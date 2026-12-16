@@ -10,16 +10,17 @@
 #include <stdexcept>
 
 #include "dante/core.hpp"
+#include "program.hpp"
 
 namespace dante {
 
 namespace {
 
-Tensor face_tensor(const Network& net, const Network::Factor& f, const Faces& faces) {
+Tensor face_tensor(const Network& net, const Network::Factor& f, int channel, const Faces& faces) {
   Tensor t;
   t.vars = f.vars;
   for (int v : f.vars) t.shape.push_back(net.var_size[v]);
-  t.data = faces.get(f.mask, f.channel);
+  t.data = faces.get(f.mask, channel);
   return t;
 }
 
@@ -275,12 +276,26 @@ void eliminate(int x, std::vector<Tensor>& factors, std::vector<std::pair<int, i
 
 }  // namespace
 
-double execute(const NetworkPlan& plan, const Faces& faces) {
+double execute(const NetworkPlan& plan, const Faces& faces, const std::vector<int>* channels) {
+  if (!plan.program) return execute_reference(plan, faces, channels);
+  for (int v = 0; v < plan.net.num_vars(); ++v)
+    if (plan.net.var_size[v] == 0) return 0.0;
+  if (channels && channels->size() != plan.net.factors.size()) throw std::invalid_argument("one channel per point");
+  return run(*plan.program, plan.net, faces, channels);
+}
+
+double execute_reference(const NetworkPlan& plan, const Faces& faces, const std::vector<int>* channels) {
   const Network& net = plan.net;
   for (int v = 0; v < net.num_vars(); ++v)
     if (net.var_size[v] == 0) return 0.0;
+  if (channels && channels->size() != net.factors.size()) throw std::invalid_argument("one channel per point");
   std::vector<Tensor> factors;
-  for (const auto& f : net.factors) factors.push_back(face_tensor(net, f, faces));
+  for (std::size_t a = 0; a < net.factors.size(); ++a) {
+    const auto& f = net.factors[a];
+    const int ch = channels ? (*channels)[a] : f.channel;
+    if (ch < 0 || ch >= faces.n()) throw std::invalid_argument("channel out of range");
+    factors.push_back(face_tensor(net, f, ch, faces));
+  }
   std::vector<std::pair<int, int>> edges = net.edges;
   for (int x : plan.order) eliminate(x, factors, edges, net.var_size);
   if (plan.four_cycle) return net.weight * four_cycle_step(plan, factors);
@@ -292,9 +307,9 @@ double execute(const NetworkPlan& plan, const Faces& faces) {
   return r;
 }
 
-double execute(const Plan& plan, const Faces& faces) {
+double execute(const Plan& plan, const Faces& faces, const std::vector<int>* channels) {
   double s = 0;
-  for (const auto& p : plan.parts) s += execute(p, faces);
+  for (const auto& p : plan.parts) s += execute(p, faces, channels);
   return s;
 }
 

@@ -16,13 +16,16 @@ import numpy as np
 from . import _core
 from .config import Config, configs
 
-__all__ = ["Engine", "coordinate", "coordinates", "signature", "explain", "cost_exponent"]
+__all__ = ["Engine", "coordinate", "coordinates", "signature", "explain", "cost_exponent",
+           "plan_cache_info", "clear_plan_cache"]
 
 
-def _as_input(X) -> np.ndarray:
+def _as_input(X, batch: bool = False) -> np.ndarray:
     X = np.ascontiguousarray(X, dtype=np.float64)
-    if X.ndim < 2:
-        raise ValueError("expected grid axes followed by one channel axis, e.g. shape (N1+1, N2+1, n)")
+    if X.ndim < 2 + batch:
+        lead = "a batch axis, then " if batch else ""
+        raise ValueError(f"expected {lead}grid axes followed by one channel axis, e.g. shape "
+                         f"({'B, ' if batch else ''}N1+1, N2+1, n)")
     return X
 
 
@@ -77,26 +80,59 @@ class Engine:
         return f"{cfg}\n" + self._core.explain(*_encode(cfg))
 
 
-def coordinate(X, cfg: Config) -> float:
-    """One coordinate of the multilinear interpolant of X."""
-    return Engine(X).coordinate(cfg)
+def _evaluate(X, cfgs: list[Config], batch: bool) -> np.ndarray:
+    X = _as_input(X, batch)
+    d = X.ndim - 1 - batch
+    for c in cfgs:
+        if c.d != d:
+            raise ValueError(f"configuration has d={c.d} but the data have d={d}")
+    pos, ch = zip(*(_encode(c) for c in cfgs)) if cfgs else ((), ())
+    return _core.evaluate(X, list(pos), list(ch), batch)
 
 
-def coordinates(X, cfgs: Iterable[Config]) -> np.ndarray:
-    """Selected coordinates, in the order given."""
-    return Engine(X).coordinates(cfgs)
+def coordinate(X, cfg: Config, *, batch: bool = False):
+    """One coordinate of the multilinear interpolant of X.
+
+    With ``batch=True`` the leading axis of X indexes inputs and the result
+    is an array with one value per input.
+    """
+    out = _evaluate(X, [cfg], batch)
+    return out[:, 0] if batch else float(out[0])
 
 
-def signature(X, depth: int, family: str | None = None) -> dict[Config, float]:
+def coordinates(X, cfgs: Iterable[Config], *, batch: bool = False) -> np.ndarray:
+    """Selected coordinates, in the order given.
+
+    With ``batch=True`` the leading axis of X indexes inputs and the result
+    has shape (B, len(cfgs)).  Plans are cached for the whole process, so
+    repeated calls on grids of the same shape do not plan again.
+    """
+    return _evaluate(X, list(cfgs), batch)
+
+
+def signature(X, depth: int, family: str | None = None, *, batch: bool = False) -> dict[Config, float]:
     """All coordinates of degree 1..depth, keyed by configuration.
 
-    ``family`` may be ``None``/``"all"`` or ``"perfect"``.  For large d prefer
-    ``coordinates`` with a chosen list: the number of configurations grows
-    very quickly with d and depth (see ``dante.count``).
+    ``family`` may be ``None``/``"all"`` or ``"perfect"``.  With ``batch=True``
+    the leading axis of X indexes inputs and each value is an array over the
+    batch.  For large d prefer ``coordinates`` with a chosen list: the number
+    of configurations grows very quickly with d and depth (see ``dante.count``).
     """
-    eng = Engine(X)
-    cfgs = [c for k in range(1, depth + 1) for c in configs(eng.d, k, eng.n, family)]
-    return dict(zip(cfgs, eng.coordinates(cfgs)))
+    X = _as_input(X, batch)
+    d, n = X.ndim - 1 - batch, X.shape[-1]
+    cfgs = [c for k in range(1, depth + 1) for c in configs(d, k, n, family)]
+    vals = _evaluate(X, cfgs, batch)
+    return dict(zip(cfgs, vals.T if batch else vals))
+
+
+def plan_cache_info() -> tuple[int, int]:
+    """(number of cached configuration plans, number of memoised network plans)."""
+    return tuple(_core.plan_cache_info())
+
+
+def clear_plan_cache() -> None:
+    """Drop every cached plan (they are rebuilt on demand)."""
+    _core.clear_plan_cache()
 
 
 def explain(cfg: Config, grid: Sequence[int]) -> str:

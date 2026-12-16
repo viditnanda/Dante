@@ -1,6 +1,7 @@
 // Standalone checks of the C++ core against closed forms (no Python needed).
 // SPDX-License-Identifier: MIT
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <vector>
 
@@ -82,6 +83,74 @@ int main() {
   c3.pos = {{0, 0, 0}, {1, 1, 1}};
   c3.channel = {0, 0};
   expect_close(e3.coordinate(c3), 1.0 / 8.0, "d=3 perfect, degree two");
+
+  // Compiled programs against the reference executor: random data, every
+  // configuration of degree <= 3 in d = 2 and degree <= 2 in d = 3, all block networks.
+  {
+    unsigned seed = 12345;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return ((seed >> 8) % 2001) / 1000.0 - 1.0; };
+    for (int d : {2, 3}) {
+      std::vector<Index> vs(d, d == 2 ? 6 : 4);
+      vs[0] += 1;  // non-square, to catch transposition slips
+      Index total = 2;
+      for (Index v : vs) total *= v;
+      std::vector<double> Z(static_cast<std::size_t>(total));
+      for (auto& z : Z) z = rnd();
+      Faces faces(Z.data(), vs, 2);
+      std::vector<Index> N;
+      for (Index v : vs) N.push_back(v - 1);
+      // enumerate configurations by brute force over small position tuples
+      int checked = 0, bad = 0;
+      const int kmax = d == 2 ? 3 : 2;
+      for (int k = 1; k <= kmax; ++k) {
+        int per = 1;
+        for (int c = 0; c < d; ++c) per *= (k + 1);
+        long combos = 1;
+        for (int a = 0; a < k; ++a) combos *= per;
+        for (long code = 0; code < combos; ++code) {
+          Config c;
+          c.d = d;
+          long r = code;
+          for (int a = 0; a < k; ++a) {
+            std::vector<int> p(d);
+            for (int cc = 0; cc < d; ++cc) { p[cc] = static_cast<int>(r % (k + 1)) - 1; r /= (k + 1); }
+            c.pos.push_back(p);
+          }
+          c.channel.assign(k, 0);
+          for (int a = 0; a < k; ++a) c.channel[a] = a % 2;
+          try { c.validate(2); } catch (...) { continue; }
+          Plan plan = make_plan(c, N);
+          for (const auto& part : plan.parts) {
+            double a = execute(part, faces, &c.channel), b = execute_reference(part, faces, &c.channel);
+            ++checked;
+            if (std::fabs(a - b) > 1e-12 * std::max(1.0, std::fabs(b))) ++bad;
+          }
+        }
+      }
+      if (d == 2) {  // all 24 perfect matchings of degree four: four-cycle kernel, both orientations
+        std::vector<int> pi{0, 1, 2, 3};
+        int fcs = 0;
+        do {
+          for (int flip = 0; flip < 2; ++flip) {
+            Config c;
+            c.d = 2;
+            for (int a = 0; a < 4; ++a) c.pos.push_back(flip ? std::vector<int>{pi[a], a} : std::vector<int>{a, pi[a]});
+            c.channel = {0, 1, 1, 0};
+            Plan plan = make_plan(c, N);
+            for (const auto& part : plan.parts) {
+              fcs += part.four_cycle;
+              double a = execute(part, faces, &c.channel), b = execute_reference(part, faces, &c.channel);
+              ++checked;
+              if (std::fabs(a - b) > 1e-12 * std::max(1.0, std::fabs(b))) ++bad;
+            }
+          }
+        } while (std::next_permutation(pi.begin(), pi.end()));
+        if (fcs == 0) { std::printf("FAIL four-cycle kernel never planned\n"); ++bad; }
+      }
+      std::printf("%s compiled vs reference, d=%d: %d networks, %d mismatches\n", bad ? "FAIL" : "ok  ", d, checked, bad);
+      failures += bad;
+    }
+  }
 
   std::printf("%s\n", failures ? "FAILURES" : "all passed");
   return failures ? 1 : 0;

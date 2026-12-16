@@ -56,6 +56,44 @@ struct PyEngine {
   std::vector<dante::Index> grid() const { return engine.faces().N(); }
 };
 
+// Many configurations over one input (batch = false) or over each slice of the
+// leading axis (batch = true).  Plans are fetched once; the GIL is released.
+nb::ndarray<nb::numpy, double> evaluate(const Array& X, const std::vector<Positions>& pos,
+                                        const std::vector<std::vector<int>>& ch, bool batch) {
+  if (pos.size() != ch.size()) throw std::invalid_argument("positions and channels differ in length");
+  const std::size_t lead = batch ? 1 : 0;
+  if (X.ndim() < lead + 2) throw std::invalid_argument("expected grid axes followed by one channel axis");
+  const std::size_t B = batch ? X.shape(0) : 1;
+  const int d = static_cast<int>(X.ndim() - lead) - 1;
+  std::vector<dante::Index> vshape;
+  for (std::size_t j = lead; j + 1 < X.ndim(); ++j) vshape.push_back(static_cast<dante::Index>(X.shape(j)));
+  const int n = static_cast<int>(X.shape(X.ndim() - 1));
+  std::size_t slice = static_cast<std::size_t>(n);
+  for (auto v : vshape) slice *= static_cast<std::size_t>(v);
+  const std::size_t m = pos.size();
+  auto* out = new double[B * m];
+  nb::capsule owner(out, [](void* p) noexcept { delete[] static_cast<double*>(p); });
+  {
+    nb::gil_scoped_release release;
+    std::vector<dante::Config> cfgs;
+    std::vector<std::shared_ptr<const dante::Plan>> plans;
+    std::vector<dante::Index> N;
+    for (auto v : vshape) N.push_back(v - 1);
+    for (std::size_t i = 0; i < m; ++i) {
+      cfgs.push_back(make_config(d, pos[i], ch[i]));
+      cfgs.back().validate(n);
+      plans.push_back(cfgs.back().degree() ? dante::PlanCache::global().get(cfgs.back(), N) : nullptr);
+    }
+    for (std::size_t b = 0; b < B; ++b) {
+      dante::Faces faces(X.data() + b * slice, vshape, n);
+      for (std::size_t i = 0; i < m; ++i)
+        out[b * m + i] = plans[i] ? dante::execute(*plans[i], faces, &cfgs[i].channel) : 1.0;
+    }
+  }
+  if (batch) return nb::ndarray<nb::numpy, double>(out, {B, m}, owner);
+  return nb::ndarray<nb::numpy, double>(out, {m}, owner);
+}
+
 }  // namespace
 
 NB_MODULE(_core, m) {
@@ -68,10 +106,18 @@ NB_MODULE(_core, m) {
       .def_prop_ro("grid", &PyEngine::grid)
       .def_ro("d", &PyEngine::d);
 
+  m.def("evaluate", &evaluate, "X"_a, "positions"_a, "channels"_a, "batch"_a,
+        "Coordinates of many configurations, over one input or a batch along the leading axis.");
+  m.def("plan_cache_info", [] {
+    auto& c = dante::PlanCache::global();
+    return nb::make_tuple(c.size(), c.network_size());
+  }, "(cached configuration plans, memoised network plans)");
+  m.def("clear_plan_cache", [] { dante::PlanCache::global().clear(); });
+
   m.def(
       "plan_summary",
       [](int d, const Positions& pos, const std::vector<int>& ch, const std::vector<dante::Index>& N) {
-        auto p = dante::make_plan(make_config(d, pos, ch), N);
+        auto p = *dante::PlanCache::global().get(make_config(d, pos, ch), N);
         return nb::make_tuple(p.exponent, p.cost, static_cast<int>(p.parts.size()));
       },
       "d"_a, "positions"_a, "channels"_a, "N"_a, "(exponent, estimated work, number of block networks)");
