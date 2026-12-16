@@ -9,6 +9,7 @@ and its cost exponent.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Iterable, Sequence
 
 import numpy as np
@@ -80,14 +81,33 @@ class Engine:
         return f"{cfg}\n" + self._core.explain(*_encode(cfg))
 
 
-def _evaluate(X, cfgs: list[Config], batch: bool) -> np.ndarray:
+def _pack(cfgs) -> np.ndarray:
+    """int32 array: for each configuration k, then its k*d positions, then its k channels."""
+    out = []
+    for c in cfgs:
+        out.append(c.degree)
+        for p in c.positions:
+            out.extend(p)
+        out.extend(c.channels)
+    return np.asarray(out, dtype=np.int32)
+
+
+def _evaluate(X, cfgs, batch: bool, packed=None) -> np.ndarray:
     X = _as_input(X, batch)
     d = X.ndim - 1 - batch
-    for c in cfgs:
-        if c.d != d:
-            raise ValueError(f"configuration has d={c.d} but the data have d={d}")
-    pos, ch = zip(*(_encode(c) for c in cfgs)) if cfgs else ((), ())
-    return _core.evaluate(X, list(pos), list(ch), batch)
+    if packed is None:
+        for c in cfgs:
+            if c.d != d:
+                raise ValueError(f"configuration has d={c.d} but the data have d={d}")
+        packed = _pack(cfgs)
+    return _core.evaluate_packed(X, packed, len(cfgs), batch)
+
+
+@lru_cache(maxsize=64)
+def _family(d: int, depth: int, n: int, family: str | None):
+    """Configurations of degree 1..depth and their packed encoding, built once per process."""
+    cfgs = tuple(c for k in range(1, depth + 1) for c in configs(d, k, n, family))
+    return cfgs, _pack(cfgs)
 
 
 def coordinate(X, cfg: Config, *, batch: bool = False):
@@ -120,8 +140,8 @@ def signature(X, depth: int, family: str | None = None, *, batch: bool = False) 
     """
     X = _as_input(X, batch)
     d, n = X.ndim - 1 - batch, X.shape[-1]
-    cfgs = [c for k in range(1, depth + 1) for c in configs(d, k, n, family)]
-    vals = _evaluate(X, cfgs, batch)
+    cfgs, encoded = _family(d, depth, n, family)
+    vals = _evaluate(X, cfgs, batch, encoded)
     return dict(zip(cfgs, vals.T if batch else vals))
 
 

@@ -349,6 +349,49 @@ std::shared_ptr<const Plan> PlanCache::get(const Config& cfg, const std::vector<
   return plans_.emplace(std::move(k), std::move(plan)).first->second;
 }
 
+std::shared_ptr<const BatchPlan> PlanCache::batch(const Config& cfg, const std::vector<Index>& N, int n,
+                                                  const PlannerOptions& opt) {
+  auto k = std::make_pair(cfg.shape_key(), N);
+  k.first.insert(k.first.end(), {opt.exhaustive_max_vars, opt.weak_ties, opt.weak_min_networks, n,
+                                 static_cast<int>(opt.batch_max_doubles / 1024)});
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    if (auto it = batches_.find(k); it != batches_.end()) return it->second;
+  }
+  auto plan = get(cfg, N, opt);
+  auto bp = std::make_shared<BatchPlan>();
+  bp->k = cfg.degree();
+  bp->n = n;
+  bp->out_size = 1;
+  for (int a = 0; a < bp->k; ++a) bp->out_size *= n;
+  bp->ok = true;
+  if (plan->weak) {
+    bp->weak_net = with_channel_axes(plan->weak_plan.net, n);
+    auto prog = std::make_shared<const WeakProgram>(compile_weak(bp->weak_net, plan->weak_plan.order));
+    bp->peak = prog->peak;
+    bp->weak = std::move(prog);
+  } else {
+    for (const auto& part : plan->parts) {
+      if (part.four_cycle) {
+        bp->ok = false;
+        break;
+      }
+      bp->nets.push_back(with_channel_axes(part.net, n));
+      auto prog = std::make_shared<const Program>(compile(part, &bp->nets.back()));
+      bp->peak = std::max(bp->peak, prog->peak);
+      bp->strict.push_back(std::move(prog));
+    }
+  }
+  if (bp->peak > opt.batch_max_doubles) bp->ok = false;
+  if (!bp->ok) {  // keep only the verdict
+    bp->weak.reset();
+    bp->strict.clear();
+    bp->nets.clear();
+  }
+  std::lock_guard<std::mutex> g(mu_);
+  return batches_.emplace(std::move(k), std::move(bp)).first->second;
+}
+
 std::size_t PlanCache::size() const {
   std::lock_guard<std::mutex> g(mu_);
   return plans_.size();
@@ -364,6 +407,7 @@ void PlanCache::clear() {
   plans_.clear();
   networks_.clear();
   weak_.clear();
+  batches_.clear();
 }
 
 PlannerOptions& default_planner_options() {

@@ -43,6 +43,8 @@ Milestones M0 and M1 of [DESIGN.md](DESIGN.md) are done.
 - Plans are cached for the whole process, keyed by the uncoloured configuration and the grid shape, so all colourings of a shape share one plan; planning of individual networks is memoised as well (`dante.plan_cache_info`, `dante.clear_plan_cache`).
 - Each plan is compiled once into a fixed sequence of steps with precomputed strides, and executed with reusable scratch buffers.
 - `coordinates`, `coordinate` and `signature` take `batch=True` for a leading batch axis; the whole batch is evaluated in one call to the compiled core.
+- When at least a quarter of the colourings of a shape are requested (always the case for `signature`), all n^k of them are computed in one contraction with a channel axis per point, within a memory cap.
+- In parameter dimension one the interpolant is the piecewise-linear path and Chen's identity is exact, so whole signatures are computed by the classical segment-exponential recursion with Horner's rule (`dante._core.chen_signature`).
 - `dante.explain` shows a plan and its cost exponent.
 
 **Python layer (M0):**

@@ -268,7 +268,8 @@ Virgil also carries the paper's verification scripts:
 - **M1** ✅ Strict engine: block networks, planner (exhaustive ≤ 11 levels, greedy above), cumulative-sum kernels, general d, `float64`, single thread. The streaming form of K5 (O(N³) work, O(N²) memory) was brought forward from M3. Without it the hard degree-4 coordinates built N³ arrays and took 82 s at N = 512; with it they take 1.4 s.
 - **Item 1 (pre-release)** ✅ Process-wide plan cache keyed by uncoloured configuration and grid shape, memoised network planning, compiled plans with reusable scratch buffers, `batch=True`.
 - **Item 2 (pre-release)** ✅ One weak network with polynomial ties (§4.1a).
-- **M2** Merged-network cache and global DAG sharing. Measured priority: a perfect matching of degree 4 has 64 block networks. Most of them reappear across configurations, and they dominate the cost of full truncations (183 coordinates at 256² take 3.9 s).
+- **Item 3 (pre-release)** ✅ Sharing across colourings: every point gets a channel variable that is never eliminated, so one contraction of an uncoloured shape gives all n^k colourings (used when ≥ 1/4 of them are requested, if no part needs the four-cycle kernel and the largest intermediate stays under `batch_max_doubles`). In d = 1 the Chen recursion replaces the engine for whole signatures. Configurations cross into C++ as one packed int32 array, and `signature` caches its configuration lists.
+- **M2** Merged-network cache and global DAG sharing (across shapes; partly superseded by item 3). Measured priority: a perfect matching of degree 4 has 64 block networks. Most of them reappear across configurations, and they dominate the cost of full truncations (183 coordinates at 256² take 3.9 s).
 - **M3** Dyadic GEMM form of K5 (exponent ω), BLAS when available, and K5 with batch axes for hard cores inside larger networks (degree ≥ 5).
 - **M4** Parallel scheduler, memory cap, deterministic mode.
 - **M5** Exact mode.

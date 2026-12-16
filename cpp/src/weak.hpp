@@ -44,10 +44,22 @@ struct WeakProgram {
   int n_faces = 0, n_slots = 0;
   std::vector<Step> steps;
   std::vector<int> scalars;
+  // Colour-batched programs: channel variables (direction -1) are never
+  // eliminated and are multiplied out onto the output tensor at the end.
+  bool batched = false;
+  struct Combine {
+    int slot;
+    std::vector<Index> stride;
+  };
+  std::vector<Combine> combine;
+  std::vector<Index> out_shape;
+  Index out_size = 1;
+  double peak = 0;               // largest intermediate, in doubles
 };
 
 // `order` eliminates every level of the network (no four-cycle finish).
 WeakProgram compile_weak(const Network& net, const std::vector<int>& order);
 double run_weak(const WeakProgram& prog, const Network& net, const Faces& faces, const std::vector<int>* channels);
+void run_weak_batched(const WeakProgram& prog, const Network& net, const Faces& faces, double* out);
 
 }  // namespace dante

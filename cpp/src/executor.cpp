@@ -308,6 +308,19 @@ double execute_reference(const NetworkPlan& plan, const Faces& faces, const std:
   return r;
 }
 
+void execute_batched(const BatchPlan& bp, const Faces& faces, double* out) {
+  if (!bp.ok) throw std::logic_error("batch plan unavailable");
+  std::fill(out, out + bp.out_size, 0.0);
+  const Network& any = bp.weak ? bp.weak_net : bp.nets.front();
+  for (int v = 0; v < any.num_vars(); ++v)
+    if (any.var_dir[v] >= 0 && any.var_size[v] == 0) return;
+  if (bp.weak) {
+    run_weak_batched(*bp.weak, bp.weak_net, faces, out);
+    return;
+  }
+  for (std::size_t i = 0; i < bp.strict.size(); ++i) run_batched(*bp.strict[i], bp.nets[i], faces, out);
+}
+
 double execute(const Plan& plan, const Faces& faces, const std::vector<int>* channels) {
   if (plan.weak) {
     const Network& net = plan.weak_plan.net;

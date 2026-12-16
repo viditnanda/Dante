@@ -94,6 +94,11 @@ Scratch& scratch() {
 
 WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
   WeakProgram prog;
+  int grid_vars = 0;
+  for (int v = 0; v < net.num_vars(); ++v) {
+    if (net.var_dir[v] < 0) prog.batched = true;
+    else ++grid_vars;
+  }
   std::vector<Info> info;
   std::vector<int> live;
   for (const auto& f : net.factors) {
@@ -105,7 +110,7 @@ WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
   }
   prog.n_faces = static_cast<int>(info.size());
   auto edges = net.edges;
-  if (static_cast<int>(order.size()) != net.num_vars()) throw std::logic_error("weak program needs a full elimination order");
+  if (static_cast<int>(order.size()) != grid_vars) throw std::logic_error("weak program needs a full elimination order");
 
   for (int x : order) {
     WeakProgram::Step st;
@@ -234,6 +239,7 @@ WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
     st.out_grid = 1;
     for (Index s : out.gs) st.out_grid *= s;
     st.out_slot = static_cast<int>(info.size());
+    prog.peak = std::max({prog.peak, static_cast<double>(st.rows * st.n * st.Kp), static_cast<double>(st.out_grid * st.Ko)});
     info.push_back(std::move(out));
     keep.push_back(st.out_slot);
     live.swap(keep);
@@ -246,9 +252,27 @@ WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
     edges.swap(e2);
   }
   prog.n_slots = static_cast<int>(info.size());
+  std::vector<int> out_vars;
+  for (int v = 0; v < net.num_vars(); ++v)
+    if (net.var_dir[v] < 0) {
+      out_vars.push_back(v);
+      prog.out_shape.push_back(net.var_size[v]);
+      prog.out_size *= net.var_size[v];
+    }
   for (int sl : live) {
-    if (!info[sl].g.empty() || info[sl].K() != 1) throw std::logic_error("weak program left a variable uneliminated");
-    prog.scalars.push_back(sl);
+    if (info[sl].K() != 1) throw std::logic_error("weak program left a polynomial variable");
+    if (info[sl].g.empty()) {
+      prog.scalars.push_back(sl);
+      continue;
+    }
+    WeakProgram::Combine c{sl, std::vector<Index>(out_vars.size(), 0)};
+    const auto own = row_major(info[sl].gs);
+    for (std::size_t j = 0; j < info[sl].g.size(); ++j) {
+      auto it = std::find(out_vars.begin(), out_vars.end(), info[sl].g[j]);
+      if (it == out_vars.end()) throw std::logic_error("weak program left a variable uneliminated");
+      c.stride[it - out_vars.begin()] = own[j];
+    }
+    prog.combine.push_back(std::move(c));
   }
   return prog;
 }
@@ -262,17 +286,25 @@ inline void apply(const std::vector<WeakProgram::Term>& terms, const double* src
 
 }  // namespace
 
-double run_weak(const WeakProgram& prog, const Network& net, const Faces& faces, const std::vector<int>* channels) {
-  Scratch& S = scratch();
+namespace {
+
+void bind_faces_weak(const WeakProgram& prog, const Network& net, const Faces& faces, const std::vector<int>* channels,
+                     Scratch& S) {
   if (static_cast<int>(S.slots.size()) < prog.n_slots) S.slots.resize(prog.n_slots);
   S.ptr.assign(prog.n_slots, nullptr);
   for (int a = 0; a < prog.n_faces; ++a) {
     const auto& f = net.factors[a];
+    if (prog.batched) {
+      S.ptr[a] = faces.stacked(f.mask)->data();
+      continue;
+    }
     const int ch = channels ? (*channels)[a] : f.channel;
     if (ch < 0 || ch >= faces.n()) throw std::invalid_argument("channel out of range");
     S.ptr[a] = faces.get(f.mask, ch)->data();
   }
+}
 
+void run_weak_steps(const WeakProgram& prog, Scratch& S) {
   for (const auto& st : prog.steps) {
     const int F = static_cast<int>(st.in.size());
     const int rr = static_cast<int>(st.shape.size()) - 1;  // number of rest axes
@@ -403,6 +435,39 @@ double run_weak(const WeakProgram& prog, const Network& net, const Faces& faces,
     }
     S.ptr[st.out_slot] = out.data();
   }
+}
+
+}  // namespace
+
+void run_weak_batched(const WeakProgram& prog, const Network& net, const Faces& faces, double* out) {
+  if (!prog.batched) throw std::logic_error("not a batched program");
+  Scratch& S = scratch();
+  bind_faces_weak(prog, net, faces, nullptr, S);
+  run_weak_steps(prog, S);
+  double r = net.weight;
+  for (int sl : prog.scalars) r *= *S.ptr[sl];
+  const int k = static_cast<int>(prog.out_shape.size());
+  const int C = static_cast<int>(prog.combine.size());
+  S.idx.assign(k, 0);
+  S.off.assign(C, 0);
+  for (Index o = 0; o < prog.out_size; ++o) {
+    double v = r;
+    for (int c = 0; c < C; ++c) v *= S.ptr[prog.combine[c].slot][S.off[c]];
+    out[o] += v;
+    for (int ax = k - 1; ax >= 0; --ax) {
+      ++S.idx[ax];
+      for (int c = 0; c < C; ++c) S.off[c] += prog.combine[c].stride[ax];
+      if (S.idx[ax] < prog.out_shape[ax]) break;
+      for (int c = 0; c < C; ++c) S.off[c] -= prog.combine[c].stride[ax] * prog.out_shape[ax];
+      S.idx[ax] = 0;
+    }
+  }
+}
+
+double run_weak(const WeakProgram& prog, const Network& net, const Faces& faces, const std::vector<int>* channels) {
+  Scratch& S = scratch();
+  bind_faces_weak(prog, net, faces, channels, S);
+  run_weak_steps(prog, S);
   double r = net.weight;
   for (int sl : prog.scalars) r *= *S.ptr[sl];
   return r;

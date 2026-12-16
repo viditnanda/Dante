@@ -35,12 +35,23 @@ struct Program {
   int n_faces = 0, n_slots = 0;
   std::vector<Step> steps;
   std::vector<int> scalars;     // slots left as scalars at the end
+  // Colour-batched programs (channel variables present): the slots left at the
+  // end carry channel axes and are multiplied out onto the output tensor.
+  bool batched = false;
+  std::vector<Operand> combine; // strides onto the output axes
+  std::vector<Index> out_shape; // one axis of size n per point
+  Index out_size = 1;
+  double peak = 0;              // largest intermediate, in doubles
   bool four_cycle = false;
   std::vector<CycleOperand> cycle;
   Index na = 0, nb = 0;
 };
 
-Program compile(const NetworkPlan& plan);
+// `net` (default: plan.net) may carry channel variables (with_channel_axes);
+// the elimination order and four-cycle data are taken from the plan.
+Program compile(const NetworkPlan& plan, const Network* net = nullptr);
 double run(const Program& prog, const Network& net, const Faces& faces, const std::vector<int>* channels);
+// out[o] += weight * value for every colouring o (batched programs only).
+void run_batched(const Program& prog, const Network& net, const Faces& faces, double* out);
 
 }  // namespace dante

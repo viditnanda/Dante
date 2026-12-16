@@ -52,11 +52,15 @@ class Faces {
   // channel: row-major over the directions of the mask in increasing order,
   // entry = mixed |S|-fold difference of the vertex values over the box.
   const Buffer& get(unsigned mask, int channel) const { return faces_[mask][channel]; }
+  // All channels of a face at once: row-major over the directions of the
+  // mask, then the channel (fastest).
+  const Buffer& stacked(unsigned mask) const { return stacked_[mask]; }
 
  private:
   int d_, n_;
   std::vector<Index> N_;
   std::vector<std::vector<Buffer>> faces_;  // [mask][channel]
+  std::vector<Buffer> stacked_;             // [mask]
 };
 
 // ---------------------------------------------------------------- tensors
@@ -98,6 +102,11 @@ std::vector<Network> block_networks(const Config& cfg, const std::vector<Index>&
 // weak-order sum, see cpp/src/weak.hpp.
 Network split_network(const Config& cfg, const std::vector<Index>& N);
 
+// The same network with one extra variable per point (direction -1, size n):
+// its channel.  Channel variables are never eliminated, so contracting the
+// network yields every colouring of the configuration at once.
+Network with_channel_axes(const Network& net, int n);
+
 // ---------------------------------------------------------------- planning
 
 struct Program;      // a strict network plan compiled for execution (cpp/src/program.hpp)
@@ -128,6 +137,8 @@ struct Plan {
 };
 
 struct PlannerOptions {
+  double batch_max_doubles = double(1 << 25);  // memory cap for colour-batched intermediates
+  bool colour_batch = true;                    // used by the Python entry point
   int exhaustive_max_vars = 11;  // exhaustive search below this size, greedy above
   bool weak_ties = true;         // one weak network with polynomial ties where possible
   int weak_min_networks = 16;    // ... when the block-network formula would need at least this many networks
@@ -149,6 +160,28 @@ double execute(const NetworkPlan& plan, const Faces& faces, const std::vector<in
 double execute_reference(const NetworkPlan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
 double execute(const Plan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
 
+// Parameter dimension one: every word of length 1..depth of the piecewise
+// linear path through the rows of X (points x n, row-major), by Chen's
+// identity.  out has n + n^2 + ... + n^depth entries, level by level, each
+// level row-major with the first letter slowest.
+void chen_signature(const double* X, Index points, int n, int depth, double* out);
+
+// Every colouring of one uncoloured configuration at once (channel axes).
+// Unavailable (ok = false) when a part needs the four-cycle kernel or the
+// largest intermediate would exceed the memory cap.
+struct BatchPlan {
+  bool ok = false;
+  int k = 0, n = 0;
+  Index out_size = 0;                 // n^k, row-major over the points' channels
+  double peak = 0;                    // largest intermediate, in doubles
+  std::shared_ptr<const WeakProgram> weak;
+  Network weak_net;
+  std::vector<std::shared_ptr<const Program>> strict;
+  std::vector<Network> nets;
+};
+// out[0 .. n^k) receives the coordinates of all colourings.
+void execute_batched(const BatchPlan& bp, const Faces& faces, double* out);
+
 // Process-wide, thread-safe cache of plans keyed by the uncoloured
 // configuration and the grid shape.  Planning a network is also memoised on
 // its structure, since many networks recur across configurations.
@@ -156,6 +189,8 @@ class PlanCache {
  public:
   static PlanCache& global();
   std::shared_ptr<const Plan> get(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt = {});
+  std::shared_ptr<const BatchPlan> batch(const Config& cfg, const std::vector<Index>& N, int n,
+                                         const PlannerOptions& opt = {});
   std::size_t size() const;           // number of cached configuration plans
   std::size_t network_size() const;   // number of memoised network plans
   void clear();
@@ -174,6 +209,7 @@ class PlanCache {
   std::map<std::pair<std::vector<int>, std::vector<Index>>, std::shared_ptr<const Plan>> plans_;
   std::map<std::vector<Index>, Memo> networks_;
   std::map<std::vector<Index>, std::shared_ptr<const WeakProgram>> weak_;
+  std::map<std::pair<std::vector<int>, std::vector<Index>>, std::shared_ptr<const BatchPlan>> batches_;
 };
 
 // An engine owns the face arrays of one input; plans come from the global cache.
