@@ -19,7 +19,8 @@ add_library(dante_core STATIC
   cpp/src/executor.cpp
   cpp/src/program.cpp
   cpp/src/weak.cpp
-  cpp/src/chen.cpp)
+  cpp/src/chen.cpp
+  cpp/src/fourcycle.cpp)
 target_include_directories(dante_core PUBLIC cpp/include)
 if(MSVC)
   target_compile_options(dante_core PRIVATE /W4)

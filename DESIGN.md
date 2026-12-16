@@ -84,6 +84,17 @@ So the weak sum of D is a weighted sum of strict contractions of merged networks
 
 The paper's alternative route, which extracts the leading coefficient of a polynomial in the refinement factor, is numerically unstable. Only Virgil uses it, as an independent oracle.
 
+### 4.1b The weak four-cycle
+
+The hard patterns used to pay for ties twice: of the 64 block networks of a degree-4 perfect matching, 16 keep the four-cycle core (every merge of an outer level into a core level) and each is a full N³ kernel call. The weak network instead runs to the core x < y, u < v with polynomial ties and splits the lexicographic sum by cell indices:
+
+1. j_x < j_y and j_u < j_v: the positions are free, so each matrix is integrated over its two positions and one ordinary ordered four-cycle is evaluated. This factorisation needs each core level's position polynomial to sit in one matrix only; the outer eliminations produce exactly that, and otherwise the planner falls back to block networks.
+2. j_x = j_y, j_u < j_v: per row, E(u) = ∫ A D dp_u and F(v) = ∫ C B dp_v are polynomials in (p_x, p_y); a prefix sum over u and the triangle integral ∫∫_{p_x < p_y} p_x^m p_y^n = 1/((m+1)(m+n+2)) finish it in O(N² K).
+3. j_x < j_y, j_u = j_v: the same with the roles of the directions exchanged.
+4. Both equal: one cell, two triangle integrals.
+
+The kernel itself streams v for each x with the inner loop over a block of y (operands transposed), and is compiled twice with run-time dispatch to an AVX2 clone where the toolchain supports it. 2413 at N = 1024 went from 12.1 s (16 scalar kernel calls plus 48 quadratic networks) to 1.1 s.
+
 ### 4.1a One weak network with polynomial ties (default for ≥ 16 block networks)
 
 The block patterns can be avoided altogether. Write a point's coordinate along direction c as (j, u): the cell index j and the position u ∈ [0, 1) inside the cell. Consecutive levels of a word are ordered lexicographically, (j_a, u_a) < (j_b, u_b), so equal cell indices are allowed and resolved by the u's. Every corner field is constant on cells, so nothing but the order depends on the u's, and the exact grid formula is the integral over them.
@@ -269,6 +280,7 @@ Virgil also carries the paper's verification scripts:
 - **Item 1 (pre-release)** ✅ Process-wide plan cache keyed by uncoloured configuration and grid shape, memoised network planning, compiled plans with reusable scratch buffers, `batch=True`.
 - **Item 2 (pre-release)** ✅ One weak network with polynomial ties (§4.1a).
 - **Item 3 (pre-release)** ✅ Sharing across colourings: every point gets a channel variable that is never eliminated, so one contraction of an uncoloured shape gives all n^k colourings (used when ≥ 1/4 of them are requested, if no part needs the four-cycle kernel and the largest intermediate stays under `batch_max_doubles`). In d = 1 the Chen recursion replaces the engine for whole signatures. Configurations cross into C++ as one packed int32 array, and `signature` caches its configuration lists.
+- **Item 4 (pre-release)** ✅ Weak four-cycle and a vectorised kernel (§4.1b). Classical BLAS was rejected: the dyadic matrix-product route costs N³ log N with classical products, against N³ for the streaming kernel; the exponent ω needs fast matrix multiplication.
 - **M2** Merged-network cache and global DAG sharing (across shapes; partly superseded by item 3). Measured priority: a perfect matching of degree 4 has 64 block networks. Most of them reappear across configurations, and they dominate the cost of full truncations (183 coordinates at 256² take 3.9 s).
 - **M3** Dyadic GEMM form of K5 (exponent ω), BLAS when available, and K5 with batch axes for hard cores inside larger networks (degree ≥ 5).
 - **M4** Parallel scheduler, memory cap, deterministic mode.

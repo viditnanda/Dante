@@ -228,12 +228,14 @@ Plan make_plan(const Config& cfg, const std::vector<Index>& N, const PlannerOpti
   Plan plan;
   if (opt.weak_ties && block_network_count(cfg) >= opt.weak_min_networks) {
     NetworkPlan wp = plan_network(split_network(cfg, N), opt);
-    if (!wp.four_cycle) {
-      plan.weak = std::make_shared<const WeakProgram>(compile_weak(wp.net, wp.order));
+    try {
+      plan.weak = std::make_shared<const WeakProgram>(compile_weak(wp.net, wp.order, wp.four_cycle ? wp.fc : nullptr));
       plan.cost = wp.cost;
       plan.exponent = wp.exponent;
       plan.weak_plan = std::move(wp);
       return plan;
+    } catch (const WeakFourCycleUnsupported&) {
+      plan.weak.reset();
     }
   }
   for (auto& net : block_networks(cfg, N)) {
@@ -320,18 +322,26 @@ std::shared_ptr<const Plan> PlanCache::get(const Config& cfg, const std::vector<
   if (opt.weak_ties && block_network_count(cfg) >= opt.weak_min_networks) {
     Network net = split_network(cfg, N);
     NetworkPlan wp = plan_network_memo(net, opt);
-    if (!wp.four_cycle) {
-      auto wk = network_key(net, opt);
-      std::shared_ptr<const WeakProgram> prog;
-      {
-        std::lock_guard<std::mutex> g(mu_);
-        if (auto it = weak_.find(wk); it != weak_.end()) prog = it->second;
+    auto wk = network_key(net, opt);
+    std::shared_ptr<const WeakProgram> prog;
+    bool known = false;
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      if (auto it = weak_.find(wk); it != weak_.end()) {
+        prog = it->second;
+        known = true;
       }
-      if (!prog) {
-        prog = std::make_shared<const WeakProgram>(compile_weak(net, wp.order));
-        std::lock_guard<std::mutex> g(mu_);
-        weak_.emplace(wk, prog);
+    }
+    if (!known) {
+      try {
+        prog = std::make_shared<const WeakProgram>(compile_weak(net, wp.order, wp.four_cycle ? wp.fc : nullptr));
+      } catch (const WeakFourCycleUnsupported&) {
+        prog = nullptr;  // remembered: use block networks for this structure
       }
+      std::lock_guard<std::mutex> g(mu_);
+      weak_.emplace(wk, prog);
+    }
+    if (prog) {
       plan->weak = prog;
       plan->cost = wp.cost;
       plan->exponent = wp.exponent;
@@ -365,7 +375,9 @@ std::shared_ptr<const BatchPlan> PlanCache::batch(const Config& cfg, const std::
   bp->out_size = 1;
   for (int a = 0; a < bp->k; ++a) bp->out_size *= n;
   bp->ok = true;
-  if (plan->weak) {
+  if (plan->weak && plan->weak_plan.four_cycle) {
+    bp->ok = false;  // the four-cycle finish does not take channel axes
+  } else if (plan->weak) {
     bp->weak_net = with_channel_axes(plan->weak_plan.net, n);
     auto prog = std::make_shared<const WeakProgram>(compile_weak(bp->weak_net, plan->weak_plan.order));
     bp->peak = prog->peak;
@@ -423,6 +435,9 @@ std::string Plan::describe() const {
        << "estimated work: " << cost << " multiply-adds (before polynomial factors)\n"
        << "ties: one weak network with polynomial ties\n  " << weak_plan.net.num_vars() << " levels, order:";
     for (int x : weak_plan.order) os << " L" << x << "(dir " << weak_plan.net.var_dir[x] << ")";
+    if (weak_plan.four_cycle)
+      os << " then weak four-cycle on L" << weak_plan.fc[0] << "<L" << weak_plan.fc[1] << ", L" << weak_plan.fc[2] << "<L"
+         << weak_plan.fc[3];
     os << "\n";
     return os.str();
   }

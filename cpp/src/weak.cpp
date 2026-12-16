@@ -16,6 +16,8 @@
 // lexicographic constraint, including u_lo < u_hi when jl == jh.
 #include "weak.hpp"
 
+#include "fourcycle.hpp"
+
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -92,7 +94,7 @@ Scratch& scratch() {
 
 }  // namespace
 
-WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
+WeakProgram compile_weak(const Network& net, const std::vector<int>& order, const int* fc) {
   WeakProgram prog;
   int grid_vars = 0;
   for (int v = 0; v < net.num_vars(); ++v) {
@@ -110,7 +112,8 @@ WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
   }
   prog.n_faces = static_cast<int>(info.size());
   auto edges = net.edges;
-  if (static_cast<int>(order.size()) != grid_vars) throw std::logic_error("weak program needs a full elimination order");
+  if (static_cast<int>(order.size()) != grid_vars - (fc ? 4 : 0))
+    throw std::logic_error("weak program needs a full elimination order");
 
   for (int x : order) {
     WeakProgram::Step st;
@@ -252,6 +255,57 @@ WeakProgram compile_weak(const Network& net, const std::vector<int>& order) {
     edges.swap(e2);
   }
   prog.n_slots = static_cast<int>(info.size());
+  if (fc) {
+    if (prog.batched) throw WeakFourCycleUnsupported("the weak four-cycle finish does not take channel axes");
+    prog.four_cycle = true;
+    const int x = fc[0], y = fc[1], u = fc[2], v = fc[3];
+    prog.na = net.var_size[x];
+    prog.nb = net.var_size[u];
+    const int rowv[4] = {x, x, y, y}, colv[4] = {u, v, u, v};
+    std::vector<std::map<int, int>> slot_exps;
+    for (int sl : live) {
+      if (info[sl].g.empty() && info[sl].K() == 1) {
+        prog.scalars.push_back(sl);
+        continue;
+      }
+      int target = -1;
+      for (int i = 0; i < 4 && target < 0; ++i) {
+        bool ok = true;
+        for (int w : info[sl].g) ok = ok && (w == rowv[i] || w == colv[i]);
+        for (int w : info[sl].p) ok = ok && (w == rowv[i] || w == colv[i]);
+        if (ok) target = i;
+      }
+      if (target < 0) throw std::logic_error("slot does not fit the four-cycle");
+      WeakProgram::CoreSlot c;
+      c.slot = sl;
+      c.target = target;
+      c.K = info[sl].K();
+      const auto own = row_major(info[sl].gs);
+      c.rs = c.cs = 0;
+      for (std::size_t j = 0; j < info[sl].g.size(); ++j) {
+        if (info[sl].g[j] == rowv[target]) c.rs = own[j];
+        if (info[sl].g[j] == colv[target]) c.cs = own[j];
+      }
+      for (std::size_t q = 0; q < info[sl].p.size(); ++q) {
+        if (info[sl].p[q] == rowv[target]) prog.dr[target] += info[sl].deg[q];
+        if (info[sl].p[q] == colv[target]) prog.dc[target] += info[sl].deg[q];
+      }
+      prog.core.push_back(std::move(c));
+    }
+    for (auto& c : prog.core) {
+      const auto& in = info[c.slot];
+      for (Index i = 0; i < c.K; ++i) {
+        auto e = decode(i, in.p, in.deg);
+        const int a = e.count(rowv[c.target]) ? e[rowv[c.target]] : 0;
+        const int b = e.count(colv[c.target]) ? e[colv[c.target]] : 0;
+        c.pmap.push_back(static_cast<Index>(a) * (prog.dc[c.target] + 1) + b);
+      }
+    }
+    // the strict part factors only if each level's position polynomial sits in one matrix
+    if ((prog.dr[0] && prog.dr[1]) || (prog.dr[2] && prog.dr[3]) || (prog.dc[0] && prog.dc[2]) || (prog.dc[1] && prog.dc[3]))
+      throw WeakFourCycleUnsupported("a core level's position polynomial sits in two matrices");
+    return prog;
+  }
   std::vector<int> out_vars;
   for (int v = 0; v < net.num_vars(); ++v)
     if (net.var_dir[v] < 0) {
@@ -464,10 +518,165 @@ void run_weak_batched(const WeakProgram& prog, const Network& net, const Faces& 
   }
 }
 
+namespace {
+
+// int_0^1 int_0^{q} p^m q^n dp dq: the lower position to the power m, the upper to n
+inline double tri(int m, int n) { return 1.0 / ((m + 1.0) * (m + n + 2.0)); }
+
+// The weak four-cycle: sum over (j_x, p_x) < (j_y, p_y) and (j_u, p_u) < (j_v, p_v),
+// split into strict / equal cell indices in each direction.
+double four_cycle_finish(const WeakProgram& prog, Scratch& S) {
+  const Index na = prog.na, nb = prog.nb;
+  if (na == 0 || nb == 0) return 0.0;
+  int K[4];
+  std::vector<double> M[4];
+  for (int t = 0; t < 4; ++t) {
+    K[t] = (prog.dr[t] + 1) * (prog.dc[t] + 1);
+    M[t].assign(static_cast<std::size_t>(na * nb * K[t]), 0.0);
+    for (Index c = 0; c < na * nb; ++c) M[t][c * K[t]] = 1.0;
+  }
+  std::vector<double> tmp;
+  for (const auto& c : prog.core) {
+    const double* src = S.ptr[c.slot];
+    const int Kt = K[c.target];
+    double* Mt = M[c.target].data();
+    tmp.resize(Kt);
+    for (Index i = 0; i < na; ++i)
+      for (Index j = 0; j < nb; ++j) {
+        const double* sp = src + (i * c.rs + j * c.cs) * c.K;
+        double* mp = Mt + (i * nb + j) * Kt;
+        std::fill(tmp.begin(), tmp.end(), 0.0);
+        for (int t = 0; t < Kt; ++t) {
+          if (mp[t] == 0.0) continue;
+          for (Index q = 0; q < c.K; ++q) tmp[t + c.pmap[q]] += mp[t] * sp[q];
+        }
+        std::copy(tmp.begin(), tmp.end(), mp);
+      }
+  }
+  auto at = [&](int t, Index i, Index j) { return M[t].data() + (i * nb + j) * K[t]; };
+  auto R = [&](int t) { return prog.dr[t] + 1; };
+  auto Cn = [&](int t) { return prog.dc[t] + 1; };
+
+  // (1) j_x < j_y and j_u < j_v: positions are free; integrate each matrix
+  double T = 0;
+  {
+    std::vector<double> P[4];
+    for (int t = 0; t < 4; ++t) {
+      P[t].resize(static_cast<std::size_t>(na * nb));
+      for (Index c = 0; c < na * nb; ++c) {
+        const double* m = M[t].data() + c * K[t];
+        double s = 0;
+        for (int a = 0; a < R(t); ++a)
+          for (int b = 0; b < Cn(t); ++b) s += m[a * Cn(t) + b] / ((a + 1.0) * (b + 1.0));
+        P[t][c] = s;
+      }
+    }
+    T += ordered_four_cycle(P[0].data(), P[1].data(), P[2].data(), P[3].data(), na, nb);
+  }
+  // (2) j_x = j_y, j_u < j_v: per row x, E(u) = int A D dp_u in (p_x, p_y), F(v) = int C B dp_v
+  {
+    const int ea = R(0), ec = R(2), fa = R(1), fc = R(3);
+    std::vector<double> PE(ea * ec), E(ea * ec), F(fa * fc);
+    for (Index x = 0; x < na; ++x) {
+      std::fill(PE.begin(), PE.end(), 0.0);
+      for (Index w = 0; w < nb; ++w) {
+        // F(w) paired with the prefix PE = sum_{u < w} E(u)
+        std::fill(F.begin(), F.end(), 0.0);
+        const double* Cm = at(1, x, w);
+        const double* Bm = at(3, x, w);
+        for (int a = 0; a < fa; ++a)
+          for (int b = 0; b < Cn(1); ++b)
+            for (int c = 0; c < fc; ++c)
+              for (int e = 0; e < Cn(3); ++e) F[a * fc + c] += Cm[a * Cn(1) + b] * Bm[c * Cn(3) + e] / (b + e + 1.0);
+        for (int a = 0; a < ea; ++a)
+          for (int c = 0; c < ec; ++c) {
+            const double pe = PE[a * ec + c];
+            if (pe == 0.0) continue;
+            for (int a2 = 0; a2 < fa; ++a2)
+              for (int c2 = 0; c2 < fc; ++c2) T += pe * F[a2 * fc + c2] * tri(a + a2, c + c2);
+          }
+        std::fill(E.begin(), E.end(), 0.0);
+        const double* Am = at(0, x, w);
+        const double* Dm = at(2, x, w);
+        for (int a = 0; a < ea; ++a)
+          for (int b = 0; b < Cn(0); ++b)
+            for (int c = 0; c < ec; ++c)
+              for (int e = 0; e < Cn(2); ++e) E[a * ec + c] += Am[a * Cn(0) + b] * Dm[c * Cn(2) + e] / (b + e + 1.0);
+        for (std::size_t q = 0; q < E.size(); ++q) PE[q] += E[q];
+      }
+    }
+  }
+  // (3) j_x < j_y, j_u = j_v: per column u, E'(x) = int A C dp_x in (p_u, p_v), F'(y) = int D B dp_y
+  {
+    const int eb = Cn(0), ee = Cn(1), fb = Cn(2), fe = Cn(3);
+    std::vector<double> PE(eb * ee), E(eb * ee), F(fb * fe);
+    for (Index u = 0; u < nb; ++u) {
+      std::fill(PE.begin(), PE.end(), 0.0);
+      for (Index w = 0; w < na; ++w) {
+        std::fill(F.begin(), F.end(), 0.0);
+        const double* Dm = at(2, w, u);
+        const double* Bm = at(3, w, u);
+        for (int a = 0; a < R(2); ++a)
+          for (int b = 0; b < fb; ++b)
+            for (int c = 0; c < R(3); ++c)
+              for (int e = 0; e < fe; ++e) F[b * fe + e] += Dm[a * Cn(2) + b] * Bm[c * Cn(3) + e] / (a + c + 1.0);
+        for (int b = 0; b < eb; ++b)
+          for (int e = 0; e < ee; ++e) {
+            const double pe = PE[b * ee + e];
+            if (pe == 0.0) continue;
+            for (int b2 = 0; b2 < fb; ++b2)
+              for (int e2 = 0; e2 < fe; ++e2) T += pe * F[b2 * fe + e2] * tri(b + b2, e + e2);
+          }
+        std::fill(E.begin(), E.end(), 0.0);
+        const double* Am = at(0, w, u);
+        const double* Cm = at(1, w, u);
+        for (int a = 0; a < R(0); ++a)
+          for (int b = 0; b < eb; ++b)
+            for (int c = 0; c < R(1); ++c)
+              for (int e = 0; e < ee; ++e) E[b * ee + e] += Am[a * Cn(0) + b] * Cm[c * Cn(1) + e] / (a + c + 1.0);
+        for (std::size_t q = 0; q < E.size(); ++q) PE[q] += E[q];
+      }
+    }
+  }
+  // (4) j_x = j_y and j_u = j_v: one cell, two triangle integrals
+  {
+    for (Index i = 0; i < na; ++i)
+      for (Index j = 0; j < nb; ++j) {
+        const double *Am = at(0, i, j), *Cm = at(1, i, j), *Dm = at(2, i, j), *Bm = at(3, i, j);
+        for (int a1 = 0; a1 < R(0); ++a1)
+          for (int b1 = 0; b1 < Cn(0); ++b1) {
+            const double av = Am[a1 * Cn(0) + b1];
+            if (av == 0.0) continue;
+            for (int a2 = 0; a2 < R(1); ++a2)
+              for (int e2 = 0; e2 < Cn(1); ++e2) {
+                const double cv = av * Cm[a2 * Cn(1) + e2];
+                if (cv == 0.0) continue;
+                for (int c3 = 0; c3 < R(2); ++c3)
+                  for (int b3 = 0; b3 < Cn(2); ++b3) {
+                    const double dv = cv * Dm[c3 * Cn(2) + b3];
+                    if (dv == 0.0) continue;
+                    for (int c4 = 0; c4 < R(3); ++c4)
+                      for (int e4 = 0; e4 < Cn(3); ++e4)
+                        T += dv * Bm[c4 * Cn(3) + e4] * tri(a1 + a2, c3 + c4) * tri(b1 + b3, e2 + e4);
+                  }
+              }
+          }
+      }
+  }
+  return T;
+}
+
+}  // namespace
+
 double run_weak(const WeakProgram& prog, const Network& net, const Faces& faces, const std::vector<int>* channels) {
   Scratch& S = scratch();
   bind_faces_weak(prog, net, faces, channels, S);
   run_weak_steps(prog, S);
+  if (prog.four_cycle) {
+    double r = net.weight;
+    for (int sl : prog.scalars) r *= *S.ptr[sl];
+    return r * four_cycle_finish(prog, S);
+  }
   double r = net.weight;
   for (int sl : prog.scalars) r *= *S.ptr[sl];
   return r;

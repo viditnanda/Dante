@@ -7,6 +7,8 @@
 // between calls, so steady-state execution allocates nothing.
 #include "program.hpp"
 
+#include "fourcycle.hpp"
+
 #include <algorithm>
 #include <stdexcept>
 
@@ -38,26 +40,6 @@ std::vector<Index> strides_onto(const SlotInfo& s, const std::vector<int>& axes)
     st[it - axes.begin()] = own[j];
   }
   return st;
-}
-
-// sum over x<y, u<v of A[x,u] C[x,v] D[y,u] B[y,v]  (matrices na x nb, row-major)
-double ordered_four_cycle(const double* A, const double* C, const double* D, const double* B, Index na, Index nb) {
-  double total = 0;
-  for (Index x = 0; x < na; ++x) {
-    const double* ax = A + x * nb;
-    const double* cx = C + x * nb;
-    for (Index y = x + 1; y < na; ++y) {
-      const double* dy = D + y * nb;
-      const double* by = B + y * nb;
-      double acc = 0, s = 0;
-      for (Index v = 0; v < nb; ++v) {
-        s += acc * cx[v] * by[v];
-        acc += ax[v] * dy[v];
-      }
-      total += s;
-    }
-  }
-  return total;
 }
 
 struct Scratch {
@@ -361,16 +343,7 @@ double run(const Program& prog, const Network& net, const Faces& faces, const st
     for (Index i = 0; i < na; ++i)
       for (Index j = 0; j < nb; ++j) M[i * nb + j] *= src[i * c.rs + j * c.cs];
   }
-  if (na <= nb) return r * ordered_four_cycle(S.M[0].data(), S.M[1].data(), S.M[2].data(), S.M[3].data(), na, nb);
-  const int perm[4] = {0, 2, 1, 3};  // transposing swaps the roles of the two middle matrices
-  for (int t = 0; t < 4; ++t) {
-    const auto& M = S.M[perm[t]];
-    auto& T = S.T[t];
-    T.resize(M.size());
-    for (Index i = 0; i < na; ++i)
-      for (Index j = 0; j < nb; ++j) T[j * na + i] = M[i * nb + j];
-  }
-  return r * ordered_four_cycle(S.T[0].data(), S.T[1].data(), S.T[2].data(), S.T[3].data(), nb, na);
+  return r * ordered_four_cycle(S.M[0].data(), S.M[1].data(), S.M[2].data(), S.M[3].data(), na, nb);
 }
 
 }  // namespace dante
