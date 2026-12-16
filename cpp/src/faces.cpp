@@ -68,6 +68,16 @@ Faces::Faces(const double* data, const std::vector<Index>& vshape, int n_channel
       faces_[mask][ch] = std::make_shared<const std::vector<double>>(std::move(a));
     }
   }
+  stacked_.assign(std::size_t(1) << d_, nullptr);
+  for (unsigned mask = 1; mask < (1u << d_); ++mask) {
+    const Index m = static_cast<Index>(faces_[mask][0]->size());
+    std::vector<double> st(static_cast<std::size_t>(m * n_));
+    for (int ch = 0; ch < n_; ++ch) {
+      const auto& a = *faces_[mask][ch];
+      for (Index t = 0; t < m; ++t) st[t * n_ + ch] = a[t];
+    }
+    stacked_[mask] = std::make_shared<const std::vector<double>>(std::move(st));
+  }
 }
 
 Index Tensor::size() const {

@@ -208,6 +208,68 @@ int main() {
     }
   }
 
+  // Colour-batched evaluation against one colouring at a time, for both tie
+  // strategies: every uncoloured configuration of small degree, three channels.
+  {
+    unsigned seed = 4242;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return ((seed >> 8) % 2001) / 1000.0 - 1.0; };
+    for (int d : {1, 2, 3}) {
+      std::vector<Index> vs(d, d == 1 ? 6 : d == 2 ? 4 : 3);
+      vs[0] += 1;
+      const int nch = 3;
+      Index total = nch;
+      for (Index v : vs) total *= v;
+      std::vector<double> Z(static_cast<std::size_t>(total));
+      for (auto& z : Z) z = rnd();
+      Faces faces(Z.data(), vs, nch);
+      std::vector<Index> N;
+      for (Index v : vs) N.push_back(v - 1);
+      const int kmax = d == 1 ? 5 : d == 2 ? 4 : 2;
+      int checked = 0, bad = 0, unavailable = 0;
+      for (bool weak : {true, false}) {
+        PlannerOptions opt;
+        opt.weak_ties = weak;
+        opt.weak_min_networks = 1;
+        for (int k = 1; k <= kmax; ++k) {
+          long per = 1;
+          for (int c = 0; c < d; ++c) per *= (k + 1);
+          long combos = 1;
+          for (int a = 0; a < k; ++a) combos *= per;
+          for (long code = 0; code < combos; ++code) {
+            Config c;
+            c.d = d;
+            long r = code;
+            for (int a = 0; a < k; ++a) {
+              std::vector<int> p(d);
+              for (int cc = 0; cc < d; ++cc) { p[cc] = static_cast<int>(r % (k + 1)) - 1; r /= (k + 1); }
+              c.pos.push_back(p);
+            }
+            c.channel.assign(k, 0);
+            try { c.validate(nch); } catch (...) { continue; }
+            auto bp = PlanCache::global().batch(c, N, nch, opt);
+            if (!bp->ok) { ++unavailable; continue; }
+            std::vector<double> all(static_cast<std::size_t>(bp->out_size));
+            execute_batched(*bp, faces, all.data());
+            auto plan = PlanCache::global().get(c, N, opt);
+            for (Index o = 0; o < bp->out_size; ++o) {
+              Index t = o;
+              for (int a = k - 1; a >= 0; --a) { c.channel[a] = static_cast<int>(t % nch); t /= nch; }
+              const double want = execute(*plan, faces, &c.channel);
+              ++checked;
+              if (std::fabs(all[o] - want) > 1e-11 * std::max(1.0, std::fabs(want))) {
+                if (bad < 3) std::printf("  mismatch d=%d k=%d o=%lld: %.15g vs %.15g\n", d, k, (long long)o, all[o], want);
+                ++bad;
+              }
+            }
+          }
+        }
+      }
+      std::printf("%s colour-batched vs single, d=%d: %d values, %d mismatches (%d shapes without a batch plan)\n",
+                  bad ? "FAIL" : "ok  ", d, checked, bad, unavailable);
+      failures += bad;
+    }
+  }
+
   std::printf("%s\n", failures ? "FAILURES" : "all passed");
   return failures ? 1 : 0;
 }

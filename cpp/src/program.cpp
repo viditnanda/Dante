@@ -75,9 +75,11 @@ Scratch& scratch() {
 
 }  // namespace
 
-Program compile(const NetworkPlan& plan) {
-  const Network& net = plan.net;
+Program compile(const NetworkPlan& plan, const Network* override_net) {
+  const Network& net = override_net ? *override_net : plan.net;
   Program prog;
+  for (int v = 0; v < net.num_vars(); ++v)
+    if (net.var_dir[v] < 0) prog.batched = true;
   std::vector<SlotInfo> info;
   std::vector<int> live;
   for (const auto& f : net.factors) {
@@ -138,6 +140,7 @@ Program compile(const NetworkPlan& plan) {
     st.out_size = 1;
     for (Index s : out.shape) st.out_size *= s;
     st.out_slot = static_cast<int>(info.size());
+    prog.peak = std::max({prog.peak, static_cast<double>(st.total), static_cast<double>(st.out_size)});
     info.push_back(std::move(out));
     keep.push_back(st.out_slot);
     live.swap(keep);
@@ -151,6 +154,7 @@ Program compile(const NetworkPlan& plan) {
   }
   prog.n_slots = static_cast<int>(info.size());
 
+  if (plan.four_cycle && prog.batched) throw std::logic_error("the four-cycle kernel does not take channel axes");
   if (plan.four_cycle) {
     prog.four_cycle = true;
     const int x = plan.fc[0], y = plan.fc[1], u = plan.fc[2], v = plan.fc[3];
@@ -178,25 +182,44 @@ Program compile(const NetworkPlan& plan) {
       prog.cycle.push_back({sl, target, rs, cs});
     }
   } else {
+    std::vector<int> out_vars;
+    for (int v = 0; v < net.num_vars(); ++v)
+      if (net.var_dir[v] < 0) {
+        out_vars.push_back(v);
+        prog.out_shape.push_back(net.var_size[v]);
+        prog.out_size *= net.var_size[v];
+      }
     for (int sl : live) {
-      if (!info[sl].vars.empty()) throw std::logic_error("plan left a variable uneliminated");
-      prog.scalars.push_back(sl);
+      if (info[sl].vars.empty()) {
+        prog.scalars.push_back(sl);
+        continue;
+      }
+      for (int v : info[sl].vars)
+        if (net.var_dir[v] >= 0) throw std::logic_error("plan left a variable uneliminated");
+      prog.combine.push_back({sl, strides_onto(info[sl], out_vars)});
     }
   }
   return prog;
 }
 
-double run(const Program& prog, const Network& net, const Faces& faces, const std::vector<int>* channels) {
-  Scratch& S = scratch();
+namespace {
+
+void bind_faces(const Program& prog, const Network& net, const Faces& faces, const std::vector<int>* channels, Scratch& S) {
   if (static_cast<int>(S.slots.size()) < prog.n_slots) S.slots.resize(prog.n_slots);
   S.ptr.assign(prog.n_slots, nullptr);
   for (int a = 0; a < prog.n_faces; ++a) {
     const auto& f = net.factors[a];
+    if (prog.batched) {
+      S.ptr[a] = faces.stacked(f.mask)->data();
+      continue;
+    }
     const int ch = channels ? (*channels)[a] : f.channel;
     if (ch < 0 || ch >= faces.n()) throw std::invalid_argument("channel out of range");
     S.ptr[a] = faces.get(f.mask, ch)->data();
   }
+}
 
+void run_steps(const Program& prog, Scratch& S) {
   for (const auto& st : prog.steps) {
     const int r = static_cast<int>(st.shape.size());
     const int F = static_cast<int>(st.in.size());
@@ -292,6 +315,39 @@ double run(const Program& prog, const Network& net, const Faces& faces, const st
     S.ptr[st.out_slot] = out.data();
   }
 
+}
+
+}  // namespace
+
+void run_batched(const Program& prog, const Network& net, const Faces& faces, double* out) {
+  if (!prog.batched) throw std::logic_error("not a batched program");
+  Scratch& S = scratch();
+  bind_faces(prog, net, faces, nullptr, S);
+  run_steps(prog, S);
+  double r = net.weight;
+  for (int sl : prog.scalars) r *= *S.ptr[sl];
+  const int k = static_cast<int>(prog.out_shape.size());
+  const int C = static_cast<int>(prog.combine.size());
+  S.idx.assign(k, 0);
+  S.off.assign(C, 0);
+  for (Index o = 0; o < prog.out_size; ++o) {
+    double v = r;
+    for (int c = 0; c < C; ++c) v *= S.ptr[prog.combine[c].slot][S.off[c]];
+    out[o] += v;
+    for (int ax = k - 1; ax >= 0; --ax) {
+      ++S.idx[ax];
+      for (int c = 0; c < C; ++c) S.off[c] += prog.combine[c].stride[ax];
+      if (S.idx[ax] < prog.out_shape[ax]) break;
+      for (int c = 0; c < C; ++c) S.off[c] -= prog.combine[c].stride[ax] * prog.out_shape[ax];
+      S.idx[ax] = 0;
+    }
+  }
+}
+
+double run(const Program& prog, const Network& net, const Faces& faces, const std::vector<int>* channels) {
+  Scratch& S = scratch();
+  bind_faces(prog, net, faces, channels, S);
+  run_steps(prog, S);
   double r = net.weight;
   for (int sl : prog.scalars) r *= *S.ptr[sl];
   if (!prog.four_cycle) return r;

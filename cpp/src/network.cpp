@@ -89,4 +89,14 @@ Network split_network(const Config& cfg, const std::vector<Index>& N) {
   return net;
 }
 
+Network with_channel_axes(const Network& net, int n) {
+  Network out = net;
+  for (auto& f : out.factors) {
+    f.vars.push_back(out.num_vars());
+    out.var_dir.push_back(-1);
+    out.var_size.push_back(n);
+  }
+  return out;
+}
+
 }  // namespace dante
