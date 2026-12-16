@@ -30,7 +30,7 @@ struct PyEngine {
     if (X.ndim() < 2) throw std::invalid_argument("expected grid axes followed by one channel axis");
     std::vector<dante::Index> shape;
     for (std::size_t j = 0; j + 1 < X.ndim(); ++j) shape.push_back(static_cast<dante::Index>(X.shape(j)));
-    return dante::Engine(X.data(), shape, static_cast<int>(X.shape(X.ndim() - 1)));
+    return dante::Engine(X.data(), shape, static_cast<int>(X.shape(X.ndim() - 1)), dante::default_planner_options());
   }
   explicit PyEngine(const Array& X) : engine(build(X)), d(static_cast<int>(X.ndim()) - 1) {}
 
@@ -82,7 +82,7 @@ nb::ndarray<nb::numpy, double> evaluate(const Array& X, const std::vector<Positi
     for (std::size_t i = 0; i < m; ++i) {
       cfgs.push_back(make_config(d, pos[i], ch[i]));
       cfgs.back().validate(n);
-      plans.push_back(cfgs.back().degree() ? dante::PlanCache::global().get(cfgs.back(), N) : nullptr);
+      plans.push_back(cfgs.back().degree() ? dante::PlanCache::global().get(cfgs.back(), N, dante::default_planner_options()) : nullptr);
     }
     for (std::size_t b = 0; b < B; ++b) {
       dante::Faces faces(X.data() + b * slice, vshape, n);
@@ -113,11 +113,16 @@ NB_MODULE(_core, m) {
     return nb::make_tuple(c.size(), c.network_size());
   }, "(cached configuration plans, memoised network plans)");
   m.def("clear_plan_cache", [] { dante::PlanCache::global().clear(); });
+  m.def("set_weak_ties", [](bool on, int min_networks) {
+          dante::default_planner_options().weak_ties = on;
+          dante::default_planner_options().weak_min_networks = min_networks;
+        }, "on"_a, "min_networks"_a = 16,
+        "Use one weak network with polynomial ties (default) or the weighted sum of strict block networks.");
 
   m.def(
       "plan_summary",
       [](int d, const Positions& pos, const std::vector<int>& ch, const std::vector<dante::Index>& N) {
-        auto p = *dante::PlanCache::global().get(make_config(d, pos, ch), N);
+        auto p = *dante::PlanCache::global().get(make_config(d, pos, ch), N, dante::default_planner_options());
         return nb::make_tuple(p.exponent, p.cost, static_cast<int>(p.parts.size()));
       },
       "d"_a, "positions"_a, "channels"_a, "N"_a, "(exponent, estimated work, number of block networks)");

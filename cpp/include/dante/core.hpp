@@ -92,9 +92,16 @@ struct Network {
 // of equal grid index.
 std::vector<Network> block_networks(const Config& cfg, const std::vector<Index>& N);
 
+// One variable per level of every word, with order edges between consecutive
+// levels (weight 1).  Read strictly it is the finest block network; read
+// weakly (lexicographic in cell index and in-cell position) it is the whole
+// weak-order sum, see cpp/src/weak.hpp.
+Network split_network(const Config& cfg, const std::vector<Index>& N);
+
 // ---------------------------------------------------------------- planning
 
-struct Program;  // a plan compiled for execution (cpp/src/program.hpp)
+struct Program;      // a strict network plan compiled for execution (cpp/src/program.hpp)
+struct WeakProgram;  // a weak network compiled for execution (cpp/src/weak.hpp)
 
 struct NetworkPlan {
   Network net;
@@ -110,6 +117,10 @@ struct NetworkPlan {
 };
 
 struct Plan {
+  // Either a single weak network with polynomial ties (weak != nullptr), or a
+  // weighted sum of strict block networks (parts).
+  std::shared_ptr<const WeakProgram> weak;
+  NetworkPlan weak_plan;
   std::vector<NetworkPlan> parts;
   double cost = 0;
   int exponent = 0;
@@ -118,9 +129,15 @@ struct Plan {
 
 struct PlannerOptions {
   int exhaustive_max_vars = 11;  // exhaustive search below this size, greedy above
+  bool weak_ties = true;         // one weak network with polynomial ties where possible
+  int weak_min_networks = 16;    // ... when the block-network formula would need at least this many networks
 };
 
+// Default options used by the Python bindings (settable for testing and benchmarks).
+PlannerOptions& default_planner_options();
+
 NetworkPlan plan_network(const Network& net, const PlannerOptions& opt = {});
+double block_network_count(const Config& cfg);  // prod over directions of 2^(p_c - 1)
 Plan make_plan(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt = {});
 
 // ---------------------------------------------------------------- execution
@@ -156,6 +173,7 @@ class PlanCache {
   mutable std::mutex mu_;
   std::map<std::pair<std::vector<int>, std::vector<Index>>, std::shared_ptr<const Plan>> plans_;
   std::map<std::vector<Index>, Memo> networks_;
+  std::map<std::vector<Index>, std::shared_ptr<const WeakProgram>> weak_;
 };
 
 // An engine owns the face arrays of one input; plans come from the global cache.

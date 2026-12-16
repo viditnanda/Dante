@@ -14,6 +14,7 @@
 
 #include "dante/core.hpp"
 #include "program.hpp"
+#include "weak.hpp"
 
 namespace dante {
 
@@ -215,9 +216,26 @@ NetworkPlan plan_network(const Network& net, const PlannerOptions& opt) {
   return p;
 }
 
+double block_network_count(const Config& cfg) {
+  double c = 1;
+  for (int L : cfg.lengths())
+    if (L > 1) c *= std::ldexp(1.0, L - 1);
+  return c;
+}
+
 Plan make_plan(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt) {
   cfg.validate();
   Plan plan;
+  if (opt.weak_ties && block_network_count(cfg) >= opt.weak_min_networks) {
+    NetworkPlan wp = plan_network(split_network(cfg, N), opt);
+    if (!wp.four_cycle) {
+      plan.weak = std::make_shared<const WeakProgram>(compile_weak(wp.net, wp.order));
+      plan.cost = wp.cost;
+      plan.exponent = wp.exponent;
+      plan.weak_plan = std::move(wp);
+      return plan;
+    }
+  }
   for (auto& net : block_networks(cfg, N)) {
     plan.parts.push_back(plan_network(net, opt));
     plan.parts.back().program = std::make_shared<const Program>(compile(plan.parts.back()));
@@ -232,7 +250,7 @@ namespace {
 // Structure of a network as far as planning is concerned: sizes, directions,
 // order edges and factor scopes (not channels, masks or weights).
 std::vector<Index> network_key(const Network& net, const PlannerOptions& opt) {
-  std::vector<Index> k{opt.exhaustive_max_vars, net.num_vars()};
+  std::vector<Index> k{opt.exhaustive_max_vars, opt.weak_ties, opt.weak_min_networks, net.num_vars()};
   for (int v = 0; v < net.num_vars(); ++v) {
     k.push_back(net.var_dir[v]);
     k.push_back(net.var_size[v]);
@@ -291,12 +309,37 @@ NetworkPlan PlanCache::plan_network_memo(const Network& net, const PlannerOption
 std::shared_ptr<const Plan> PlanCache::get(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt) {
   auto k = std::make_pair(cfg.shape_key(), N);
   k.first.push_back(opt.exhaustive_max_vars);
+  k.first.push_back(opt.weak_ties);
+  k.first.push_back(opt.weak_min_networks);
   {
     std::lock_guard<std::mutex> g(mu_);
     if (auto it = plans_.find(k); it != plans_.end()) return it->second;
   }
   cfg.validate();
   auto plan = std::make_shared<Plan>();
+  if (opt.weak_ties && block_network_count(cfg) >= opt.weak_min_networks) {
+    Network net = split_network(cfg, N);
+    NetworkPlan wp = plan_network_memo(net, opt);
+    if (!wp.four_cycle) {
+      auto wk = network_key(net, opt);
+      std::shared_ptr<const WeakProgram> prog;
+      {
+        std::lock_guard<std::mutex> g(mu_);
+        if (auto it = weak_.find(wk); it != weak_.end()) prog = it->second;
+      }
+      if (!prog) {
+        prog = std::make_shared<const WeakProgram>(compile_weak(net, wp.order));
+        std::lock_guard<std::mutex> g(mu_);
+        weak_.emplace(wk, prog);
+      }
+      plan->weak = prog;
+      plan->cost = wp.cost;
+      plan->exponent = wp.exponent;
+      plan->weak_plan = std::move(wp);
+      std::lock_guard<std::mutex> g(mu_);
+      return plans_.emplace(std::move(k), std::move(plan)).first->second;
+    }
+  }
   for (auto& net : block_networks(cfg, N)) {
     plan->parts.push_back(plan_network_memo(net, opt));
     plan->cost += plan->parts.back().cost;
@@ -320,10 +363,25 @@ void PlanCache::clear() {
   std::lock_guard<std::mutex> g(mu_);
   plans_.clear();
   networks_.clear();
+  weak_.clear();
+}
+
+PlannerOptions& default_planner_options() {
+  static PlannerOptions opt;
+  return opt;
 }
 
 std::string Plan::describe() const {
   std::ostringstream os;
+  if (weak) {
+    os << "block networks: 1\n"
+       << "cost exponent: " << exponent << "  (largest working set has " << exponent << " grid axes)\n"
+       << "estimated work: " << cost << " multiply-adds (before polynomial factors)\n"
+       << "ties: one weak network with polynomial ties\n  " << weak_plan.net.num_vars() << " levels, order:";
+    for (int x : weak_plan.order) os << " L" << x << "(dir " << weak_plan.net.var_dir[x] << ")";
+    os << "\n";
+    return os.str();
+  }
   os << "block networks: " << parts.size() << "\n"
      << "cost exponent: " << exponent << "  (largest working set has " << exponent << " grid axes)\n"
      << "estimated work: " << cost << " multiply-adds\n";

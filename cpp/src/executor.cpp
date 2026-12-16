@@ -11,6 +11,7 @@
 
 #include "dante/core.hpp"
 #include "program.hpp"
+#include "weak.hpp"
 
 namespace dante {
 
@@ -308,6 +309,13 @@ double execute_reference(const NetworkPlan& plan, const Faces& faces, const std:
 }
 
 double execute(const Plan& plan, const Faces& faces, const std::vector<int>* channels) {
+  if (plan.weak) {
+    const Network& net = plan.weak_plan.net;
+    for (int v = 0; v < net.num_vars(); ++v)
+      if (net.var_size[v] == 0) return 0.0;
+    if (channels && channels->size() != net.factors.size()) throw std::invalid_argument("one channel per point");
+    return run_weak(*plan.weak, net, faces, channels);
+  }
   double s = 0;
   for (const auto& p : plan.parts) s += execute(p, faces, channels);
   return s;
