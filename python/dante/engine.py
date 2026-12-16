@@ -1,0 +1,112 @@
+"""The compiled engine: planned contraction of corner-face integrals.
+
+Every coordinate is compiled once (per grid shape) into a plan: the weak
+orders are split into strict networks, one for each way of grouping equal
+grid indices, and each network is contracted by eliminating one grid level
+at a time.  A level whose order neighbour appears in no other factor is
+summed by a cumulative sum rather than a mask.  ``explain`` shows the plan
+and its cost exponent.
+"""
+from __future__ import annotations
+
+from typing import Iterable, Sequence
+
+import numpy as np
+
+from . import _core
+from .config import Config, configs
+
+__all__ = ["Engine", "coordinate", "coordinates", "signature", "explain", "cost_exponent"]
+
+
+def _as_input(X) -> np.ndarray:
+    X = np.ascontiguousarray(X, dtype=np.float64)
+    if X.ndim < 2:
+        raise ValueError("expected grid axes followed by one channel axis, e.g. shape (N1+1, N2+1, n)")
+    return X
+
+
+def _encode(cfg: Config) -> tuple[list[list[int]], list[int]]:
+    return [list(p) for p in cfg.positions], list(cfg.channels)
+
+
+class Engine:
+    """Face arrays of one input, with a cache of compiled plans.
+
+    Parameters
+    ----------
+    X:
+        Vertex values of shape (N_1+1, ..., N_d+1, n).  Index 0 along each
+        grid axis is the distinguished corner.
+    """
+
+    def __init__(self, X):
+        X = _as_input(X)
+        self.d = X.ndim - 1
+        self.n = X.shape[-1]
+        self._core = _core.Engine(X)
+
+    @property
+    def grid(self) -> tuple[int, ...]:
+        """Numbers of intervals (N_1, ..., N_d)."""
+        return tuple(self._core.grid)
+
+    def _check(self, cfg: Config) -> None:
+        if cfg.d != self.d:
+            raise ValueError(f"configuration has d={cfg.d} but the data have d={self.d}")
+
+    def coordinate(self, cfg: Config) -> float:
+        self._check(cfg)
+        if cfg.degree == 0:
+            return 1.0
+        return self._core.coordinate(*_encode(cfg))
+
+    def coordinates(self, cfgs: Iterable[Config]) -> np.ndarray:
+        cfgs = list(cfgs)
+        for c in cfgs:
+            self._check(c)
+        nonempty = [i for i, c in enumerate(cfgs) if c.degree]
+        out = np.ones(len(cfgs))
+        if nonempty:
+            pos, ch = zip(*(_encode(cfgs[i]) for i in nonempty))
+            out[nonempty] = self._core.coordinates(list(pos), list(ch))
+        return out
+
+    def explain(self, cfg: Config) -> str:
+        self._check(cfg)
+        return f"{cfg}\n" + self._core.explain(*_encode(cfg))
+
+
+def coordinate(X, cfg: Config) -> float:
+    """One coordinate of the multilinear interpolant of X."""
+    return Engine(X).coordinate(cfg)
+
+
+def coordinates(X, cfgs: Iterable[Config]) -> np.ndarray:
+    """Selected coordinates, in the order given."""
+    return Engine(X).coordinates(cfgs)
+
+
+def signature(X, depth: int, family: str | None = None) -> dict[Config, float]:
+    """All coordinates of degree 1..depth, keyed by configuration.
+
+    ``family`` may be ``None``/``"all"`` or ``"perfect"``.  For large d prefer
+    ``coordinates`` with a chosen list: the number of configurations grows
+    very quickly with d and depth (see ``dante.count``).
+    """
+    eng = Engine(X)
+    cfgs = [c for k in range(1, depth + 1) for c in configs(eng.d, k, eng.n, family)]
+    return dict(zip(cfgs, eng.coordinates(cfgs)))
+
+
+def explain(cfg: Config, grid: Sequence[int]) -> str:
+    """Plan summary for a configuration on a grid with the given numbers of intervals."""
+    shape = tuple(int(s) + 1 for s in grid) + (max(cfg.channels, default=0) + 1,)
+    return Engine(np.zeros(shape)).explain(cfg)
+
+
+def cost_exponent(cfg: Config, grid: Sequence[int] | None = None) -> int:
+    """Largest number of grid axes touched by one step of the compiled plan."""
+    N = list(grid) if grid is not None else [64] * cfg.d
+    pos, ch = _encode(cfg)
+    return _core.plan_summary(cfg.d, pos, ch, N)[0]

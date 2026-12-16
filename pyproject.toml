@@ -1,0 +1,40 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "dante_sig"
+version = "0.1.0.dev0"
+description = "Iterated cubical integrals: exact signatures of grid data on cubes of every dimension"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Vidit Nanda" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+keywords = ["signature", "iterated integrals", "images", "shuffle algebra", "rough paths"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: C++",
+  "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/viditnanda/dante"
+
+[tool.scikit-build]
+minimum-version = "0.10"
+cmake.version = ">=3.20"
+wheel.packages = ["python/dante"]
+build-dir = "build/{wheel_tag}"
+
+[tool.scikit-build.cmake.define]
+DANTE_PYTHON = "ON"
+DANTE_BUILD_TESTS = "OFF"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: long-running exhaustive checks"]

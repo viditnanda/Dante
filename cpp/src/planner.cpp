@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: MIT
+//
+// Choosing elimination orders.  The planner simulates the executor on
+// variable scopes only (bitmasks), so a plan depends on the configuration and
+// the grid shape but not on the data.  Small networks are planned by an
+// exhaustive memoised search; larger ones greedily.
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+
+#include "dante/core.hpp"
+
+namespace dante {
+
+namespace {
+
+using Mask = std::uint64_t;
+
+struct Sym {
+  std::vector<Mask> scopes;                 // normalised: no duplicates, no scope inside another
+  std::vector<std::pair<int, int>> edges;   // sorted
+};
+
+struct Step {
+  Mask V = 0, out = 0;
+  int lo = -1, hi = -1;
+};
+
+double size_of(Mask m, const std::vector<Index>& sz) {
+  double s = 1;
+  while (m) {
+    int v = std::countr_zero(m);
+    s *= static_cast<double>(sz[v]);
+    m &= m - 1;
+  }
+  return s;
+}
+
+void normalise(Sym& s) {
+  std::sort(s.scopes.begin(), s.scopes.end());
+  s.scopes.erase(std::unique(s.scopes.begin(), s.scopes.end()), s.scopes.end());
+  std::vector<Mask> kept;
+  for (Mask a : s.scopes) {
+    bool inside = false;
+    for (Mask b : s.scopes)
+      if (a != b && (a & b) == a) { inside = true; break; }
+    if (!inside && a) kept.push_back(a);
+  }
+  s.scopes.swap(kept);
+  std::sort(s.edges.begin(), s.edges.end());
+}
+
+Step analyse(const Sym& s, int x) {
+  Step st;
+  const Mask bx = Mask(1) << x;
+  for (Mask m : s.scopes)
+    if (m & bx) st.V |= m;
+  st.V |= bx;
+  for (auto [a, b] : s.edges) {
+    if (b == x) st.lo = a;
+    if (a == x) st.hi = b;
+  }
+  st.out = st.V & ~bx;
+  if (st.lo >= 0 && !(st.V >> st.lo & 1)) st.out |= Mask(1) << st.lo;
+  if (st.hi >= 0 && !(st.V >> st.hi & 1)) st.out |= Mask(1) << st.hi;
+  return st;
+}
+
+Sym apply(const Sym& s, int x, const Step& st) {
+  Sym t;
+  const Mask bx = Mask(1) << x;
+  for (Mask m : s.scopes)
+    if (!(m & bx)) t.scopes.push_back(m);
+  if (st.out) t.scopes.push_back(st.out);
+  for (auto [a, b] : s.edges)
+    if (a != x && b != x) t.edges.emplace_back(a, b);
+  if (st.lo >= 0 && st.hi >= 0) t.edges.emplace_back(st.lo, st.hi);
+  normalise(t);
+  return t;
+}
+
+Mask alive_of(const Sym& s) {
+  Mask m = 0;
+  for (Mask a : s.scopes) m |= a;
+  return m;
+}
+
+double step_cost(const Step& st, const std::vector<Index>& sz) { return size_of(st.V, sz) + size_of(st.out, sz); }
+
+// Is the state an ordered four-cycle: levels x < y in one direction, u < v in
+// another, and exactly the four cross pairs as factor scopes?
+bool four_cycle_of(const Sym& s, const std::vector<int>& dir, int fc[4]) {
+  const Mask alive = alive_of(s);
+  if (std::popcount(alive) != 4 || s.scopes.size() != 4 || s.edges.size() != 2) return false;
+  auto [x, y] = s.edges[0];
+  auto [u, v] = s.edges[1];
+  if (dir[x] != dir[y] || dir[u] != dir[v] || dir[x] == dir[u]) return false;
+  const Mask bx = Mask(1) << x, by = Mask(1) << y, bu = Mask(1) << u, bv = Mask(1) << v;
+  if ((bx | by | bu | bv) != alive) return false;
+  std::vector<Mask> want{bx | bu, bx | bv, by | bu, by | bv};
+  std::sort(want.begin(), want.end());
+  if (want != s.scopes) return false;
+  fc[0] = x; fc[1] = y; fc[2] = u; fc[3] = v;
+  return true;
+}
+
+double four_cycle_cost(const int fc[4], const std::vector<Index>& sz) {
+  const double a = static_cast<double>(sz[fc[0]]), b = static_cast<double>(sz[fc[2]]);
+  return 4 * a * b + a * b * std::min(a, b);
+}
+
+struct Search {
+  const std::vector<Index>& sz;
+  const std::vector<int>& dir;
+  std::map<std::vector<Mask>, std::pair<double, int>> memo;
+
+  static std::vector<Mask> key(const Sym& s) {
+    std::vector<Mask> k = s.scopes;
+    k.push_back(~Mask(0));
+    for (auto [a, b] : s.edges) k.push_back(Mask(a) << 32 | Mask(b));
+    return k;
+  }
+
+  double best(const Sym& s) {
+    Mask alive = alive_of(s);
+    if (!alive) return 0;
+    auto k = key(s);
+    if (auto it = memo.find(k); it != memo.end()) return it->second.first;
+    double bestc = std::numeric_limits<double>::infinity();
+    int bestx = -1;
+    int fc[4];
+    if (four_cycle_of(s, dir, fc)) {
+      bestc = four_cycle_cost(fc, sz);
+      bestx = -2;
+    }
+    for (Mask m = alive; m; m &= m - 1) {
+      int x = std::countr_zero(m);
+      Step st = analyse(s, x);
+      double c = step_cost(st, sz);
+      if (c >= bestc) continue;
+      c += best(apply(s, x, st));
+      if (c < bestc) { bestc = c; bestx = x; }
+    }
+    memo[k] = {bestc, bestx};
+    return bestc;
+  }
+};
+
+Sym initial(const Network& net) {
+  Sym s;
+  for (const auto& f : net.factors) {
+    Mask m = 0;
+    for (int v : f.vars) m |= Mask(1) << v;
+    s.scopes.push_back(m);
+  }
+  s.edges = net.edges;
+  normalise(s);
+  return s;
+}
+
+}  // namespace
+
+NetworkPlan plan_network(const Network& net, const PlannerOptions& opt) {
+  if (net.num_vars() > 64) throw std::invalid_argument("networks with more than 64 levels are not supported");
+  NetworkPlan p;
+  p.net = net;
+  Sym s = initial(net);
+  const auto& sz = net.var_size;
+  if (net.num_vars() <= opt.exhaustive_max_vars) {
+    Search search{sz, net.var_dir, {}};
+    search.best(s);
+    while (alive_of(s)) {
+      int x = search.memo.at(Search::key(s)).second;
+      if (x == -2) {
+        p.four_cycle = four_cycle_of(s, net.var_dir, p.fc);
+        break;
+      }
+      p.order.push_back(x);
+      s = apply(s, x, analyse(s, x));
+    }
+  } else {
+    while (Mask alive = alive_of(s)) {
+      if (four_cycle_of(s, net.var_dir, p.fc)) {
+        p.four_cycle = true;
+        break;
+      }
+      int bx = -1;
+      double bc = std::numeric_limits<double>::infinity();
+      for (Mask m = alive; m; m &= m - 1) {
+        int x = std::countr_zero(m);
+        double c = step_cost(analyse(s, x), sz);
+        if (c < bc) { bc = c; bx = x; }
+      }
+      p.order.push_back(bx);
+      s = apply(s, bx, analyse(s, bx));
+    }
+  }
+  // replay for cost and exponent
+  s = initial(net);
+  for (int x : p.order) {
+    Step st = analyse(s, x);
+    p.cost += step_cost(st, sz);
+    p.exponent = std::max({p.exponent, std::popcount(st.V), std::popcount(st.out)});
+    s = apply(s, x, st);
+  }
+  if (p.four_cycle) {
+    p.cost += four_cycle_cost(p.fc, sz);
+    p.exponent = std::max(p.exponent, 3);
+  }
+  return p;
+}
+
+Plan make_plan(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt) {
+  cfg.validate();
+  Plan plan;
+  for (auto& net : block_networks(cfg, N)) {
+    plan.parts.push_back(plan_network(net, opt));
+    plan.cost += plan.parts.back().cost;
+    plan.exponent = std::max(plan.exponent, plan.parts.back().exponent);
+  }
+  return plan;
+}
+
+std::string Plan::describe() const {
+  std::ostringstream os;
+  os << "block networks: " << parts.size() << "\n"
+     << "cost exponent: " << exponent << "  (largest working set has " << exponent << " grid axes)\n"
+     << "estimated work: " << cost << " multiply-adds\n";
+  int fc = 0;
+  for (const auto& p : parts) fc += p.four_cycle;
+  if (fc) os << "four-cycle kernel used in " << fc << " of " << parts.size() << " networks\n";
+  int shown = 0;
+  for (const auto& p : parts) {
+    if (shown++ == 3) {
+      os << "  ...\n";
+      break;
+    }
+    os << "  network with " << p.net.num_vars() << " levels, weight " << p.net.weight << ", order:";
+    for (int x : p.order) os << " L" << x << "(dir " << p.net.var_dir[x] << ")";
+    if (p.four_cycle)
+      os << " then four-cycle kernel on L" << p.fc[0] << "<L" << p.fc[1] << ", L" << p.fc[2] << "<L" << p.fc[3];
+    os << ", exponent " << p.exponent << "\n";
+  }
+  return os.str();
+}
+
+Engine::Engine(const double* data, const std::vector<Index>& vertex_shape, int n_channels, PlannerOptions opt)
+    : faces_(data, vertex_shape, n_channels), opt_(opt) {}
+
+std::shared_ptr<const Plan> Engine::plan(const Config& cfg) {
+  cfg.validate(faces_.n());
+  if (cfg.d != faces_.d()) throw std::invalid_argument("configuration and data have different dimensions");
+  auto k = cfg.key();
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    if (auto it = cache_.find(k); it != cache_.end()) return it->second;
+  }
+  auto p = std::make_shared<const Plan>(make_plan(cfg, faces_.N(), opt_));
+  std::lock_guard<std::mutex> g(mu_);
+  return cache_.emplace(std::move(k), p).first->second;
+}
+
+double Engine::coordinate(const Config& cfg) {
+  if (cfg.degree() == 0) return 1.0;
+  return execute(*plan(cfg), faces_);
+}
+
+}  // namespace dante
