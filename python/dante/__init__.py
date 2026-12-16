@@ -7,7 +7,7 @@ implementation against which it is tested.
 from .config import Config, configs, count
 from .grid import face_arrays, diagonal_concatenation, refine, from_density, as_exact
 from . import virgil
-from .engine import Engine, coordinate, coordinates, signature, explain, cost_exponent
+from .engine import Engine, coordinate, coordinates, signature, explain, cost_exponent, plan_cache_info, clear_plan_cache
 
 __version__ = "0.1.0.dev0"
 
@@ -27,4 +27,6 @@ __all__ = [
     "signature",
     "explain",
     "cost_exponent",
+    "plan_cache_info",
+    "clear_plan_cache",
 ]

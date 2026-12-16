@@ -13,6 +13,7 @@
 #include <stdexcept>
 
 #include "dante/core.hpp"
+#include "program.hpp"
 
 namespace dante {
 
@@ -219,10 +220,106 @@ Plan make_plan(const Config& cfg, const std::vector<Index>& N, const PlannerOpti
   Plan plan;
   for (auto& net : block_networks(cfg, N)) {
     plan.parts.push_back(plan_network(net, opt));
+    plan.parts.back().program = std::make_shared<const Program>(compile(plan.parts.back()));
     plan.cost += plan.parts.back().cost;
     plan.exponent = std::max(plan.exponent, plan.parts.back().exponent);
   }
   return plan;
+}
+
+namespace {
+
+// Structure of a network as far as planning is concerned: sizes, directions,
+// order edges and factor scopes (not channels, masks or weights).
+std::vector<Index> network_key(const Network& net, const PlannerOptions& opt) {
+  std::vector<Index> k{opt.exhaustive_max_vars, net.num_vars()};
+  for (int v = 0; v < net.num_vars(); ++v) {
+    k.push_back(net.var_dir[v]);
+    k.push_back(net.var_size[v]);
+  }
+  k.push_back(-1);
+  for (auto [a, b] : net.edges) {
+    k.push_back(a);
+    k.push_back(b);
+  }
+  k.push_back(-2);
+  for (const auto& f : net.factors) {
+    Index m = 0;
+    for (int v : f.vars) m |= Index(1) << v;
+    k.push_back(m);
+  }
+  return k;
+}
+
+}  // namespace
+
+PlanCache& PlanCache::global() {
+  static PlanCache cache;
+  return cache;
+}
+
+NetworkPlan PlanCache::plan_network_memo(const Network& net, const PlannerOptions& opt) {
+  auto k = network_key(net, opt);
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    if (auto it = networks_.find(k); it != networks_.end()) {
+      NetworkPlan p;
+      p.net = net;
+      p.order = it->second.order;
+      p.four_cycle = it->second.four_cycle;
+      std::copy(it->second.fc, it->second.fc + 4, p.fc);
+      p.cost = it->second.cost;
+      p.exponent = it->second.exponent;
+      p.program = it->second.program;
+      return p;
+    }
+  }
+  NetworkPlan p = plan_network(net, opt);
+  p.program = std::make_shared<const Program>(compile(p));
+  Memo m;
+  m.order = p.order;
+  m.four_cycle = p.four_cycle;
+  std::copy(p.fc, p.fc + 4, m.fc);
+  m.cost = p.cost;
+  m.exponent = p.exponent;
+  m.program = p.program;
+  std::lock_guard<std::mutex> g(mu_);
+  networks_.emplace(std::move(k), std::move(m));
+  return p;
+}
+
+std::shared_ptr<const Plan> PlanCache::get(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt) {
+  auto k = std::make_pair(cfg.shape_key(), N);
+  k.first.push_back(opt.exhaustive_max_vars);
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    if (auto it = plans_.find(k); it != plans_.end()) return it->second;
+  }
+  cfg.validate();
+  auto plan = std::make_shared<Plan>();
+  for (auto& net : block_networks(cfg, N)) {
+    plan->parts.push_back(plan_network_memo(net, opt));
+    plan->cost += plan->parts.back().cost;
+    plan->exponent = std::max(plan->exponent, plan->parts.back().exponent);
+  }
+  std::lock_guard<std::mutex> g(mu_);
+  return plans_.emplace(std::move(k), std::move(plan)).first->second;
+}
+
+std::size_t PlanCache::size() const {
+  std::lock_guard<std::mutex> g(mu_);
+  return plans_.size();
+}
+
+std::size_t PlanCache::network_size() const {
+  std::lock_guard<std::mutex> g(mu_);
+  return networks_.size();
+}
+
+void PlanCache::clear() {
+  std::lock_guard<std::mutex> g(mu_);
+  plans_.clear();
+  networks_.clear();
 }
 
 std::string Plan::describe() const {
@@ -254,19 +351,12 @@ Engine::Engine(const double* data, const std::vector<Index>& vertex_shape, int n
 std::shared_ptr<const Plan> Engine::plan(const Config& cfg) {
   cfg.validate(faces_.n());
   if (cfg.d != faces_.d()) throw std::invalid_argument("configuration and data have different dimensions");
-  auto k = cfg.key();
-  {
-    std::lock_guard<std::mutex> g(mu_);
-    if (auto it = cache_.find(k); it != cache_.end()) return it->second;
-  }
-  auto p = std::make_shared<const Plan>(make_plan(cfg, faces_.N(), opt_));
-  std::lock_guard<std::mutex> g(mu_);
-  return cache_.emplace(std::move(k), p).first->second;
+  return PlanCache::global().get(cfg, faces_.N(), opt_);
 }
 
 double Engine::coordinate(const Config& cfg) {
   if (cfg.degree() == 0) return 1.0;
-  return execute(*plan(cfg), faces_);
+  return execute(*plan(cfg), faces_, &cfg.channel);
 }
 
 }  // namespace dante

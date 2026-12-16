@@ -34,6 +34,7 @@ struct Config {
   unsigned active_mask(int a) const;  // bitmask of directions in which point a is active
   void validate(int n_channels = -1) const;  // throws std::invalid_argument
   std::vector<int> key() const;       // flat encoding (assumes canonical point order)
+  std::vector<int> shape_key() const; // as key(), without channels: plans depend only on this
 };
 
 // ---------------------------------------------------------------- face arrays
@@ -93,6 +94,8 @@ std::vector<Network> block_networks(const Config& cfg, const std::vector<Index>&
 
 // ---------------------------------------------------------------- planning
 
+struct Program;  // a plan compiled for execution (cpp/src/program.hpp)
+
 struct NetworkPlan {
   Network net;
   std::vector<int> order;  // elimination order of the variables
@@ -103,6 +106,7 @@ struct NetworkPlan {
   int fc[4] = {-1, -1, -1, -1};  // x, y, u, v
   double cost = 0;         // estimated floating-point work
   int exponent = 0;        // largest number of grid axes touched by one step
+  std::shared_ptr<const Program> program;  // set by make_plan and the plan cache
 };
 
 struct Plan {
@@ -121,11 +125,40 @@ Plan make_plan(const Config& cfg, const std::vector<Index>& N, const PlannerOpti
 
 // ---------------------------------------------------------------- execution
 
-double execute(const NetworkPlan& plan, const Faces& faces);
-double execute(const Plan& plan, const Faces& faces);
+// Execution uses the channels stored in the plan's factors, or, when given,
+// channels[a] for the factor of point a (plans are shared across colourings).
+double execute(const NetworkPlan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
+// The uncompiled executor, kept as an independent check of the compiled one.
+double execute_reference(const NetworkPlan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
+double execute(const Plan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
 
-// An engine owns the face arrays of one input and caches plans by
-// configuration.
+// Process-wide, thread-safe cache of plans keyed by the uncoloured
+// configuration and the grid shape.  Planning a network is also memoised on
+// its structure, since many networks recur across configurations.
+class PlanCache {
+ public:
+  static PlanCache& global();
+  std::shared_ptr<const Plan> get(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt = {});
+  std::size_t size() const;           // number of cached configuration plans
+  std::size_t network_size() const;   // number of memoised network plans
+  void clear();
+
+ private:
+  struct Memo {
+    std::vector<int> order;
+    bool four_cycle = false;
+    int fc[4] = {-1, -1, -1, -1};
+    double cost = 0;
+    int exponent = 0;
+    std::shared_ptr<const Program> program;
+  };
+  NetworkPlan plan_network_memo(const Network& net, const PlannerOptions& opt);
+  mutable std::mutex mu_;
+  std::map<std::pair<std::vector<int>, std::vector<Index>>, std::shared_ptr<const Plan>> plans_;
+  std::map<std::vector<Index>, Memo> networks_;
+};
+
+// An engine owns the face arrays of one input; plans come from the global cache.
 class Engine {
  public:
   Engine(const double* data, const std::vector<Index>& vertex_shape, int n_channels, PlannerOptions opt = {});
@@ -136,8 +169,6 @@ class Engine {
  private:
   Faces faces_;
   PlannerOptions opt_;
-  std::map<std::vector<int>, std::shared_ptr<const Plan>> cache_;
-  std::mutex mu_;
 };
 
 }  // namespace dante

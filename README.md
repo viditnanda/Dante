@@ -27,6 +27,9 @@ dante.coordinate(X, cfg)
 print(dante.explain(Config(["abcd", "cadb"]), grid=[256, 256]))   # the plan for the 2413 coordinate
 
 dante.virgil.coordinate(X.round().astype(int), cfg)        # exact rational reference value
+
+Xs = np.random.default_rng(1).normal(size=(64, 33, 33, 3)) # a batch of 64 inputs on the leading axis
+F = dante.coordinates(Xs, list(S), batch=True)             # shape (64, len(S)), planned once
 ```
 
 ## Status
@@ -37,7 +40,9 @@ Milestones M0 and M1 of [DESIGN.md](DESIGN.md) are done.
 - Weak orders are split into strict block networks.
 - Each network is planned by an exhaustive memoised search over elimination orders (greedy for large networks) and executed with cumulative-sum kernels.
 - Ordered four-cycles go to a streaming kernel that uses O(N²) memory.
-- Plans are cached per configuration.
+- Plans are cached for the whole process, keyed by the uncoloured configuration and the grid shape, so all colourings of a shape share one plan; planning of individual networks is memoised as well (`dante.plan_cache_info`, `dante.clear_plan_cache`).
+- Each plan is compiled once into a fixed sequence of steps with precomputed strides, and executed with reusable scratch buffers.
+- `coordinates`, `coordinate` and `signature` take `batch=True` for a leading batch axis; the whole batch is evaluated in one call to the compiled core.
 - `dante.explain` shows a plan and its cost exponent.
 
 **Python layer (M0):**

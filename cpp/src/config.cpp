@@ -51,4 +51,10 @@ std::vector<int> Config::key() const {
   return k;
 }
 
+std::vector<int> Config::shape_key() const {
+  std::vector<int> k{d, degree()};
+  for (const auto& p : pos) k.insert(k.end(), p.begin(), p.end());
+  return k;
+}
+
 }  // namespace dante
