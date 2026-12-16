@@ -17,7 +17,8 @@ add_library(dante_core STATIC
   cpp/src/network.cpp
   cpp/src/planner.cpp
   cpp/src/executor.cpp
-  cpp/src/program.cpp)
+  cpp/src/program.cpp
+  cpp/src/weak.cpp)
 target_include_directories(dante_core PUBLIC cpp/include)
 if(MSVC)
   target_compile_options(dante_core PRIVATE /W4)

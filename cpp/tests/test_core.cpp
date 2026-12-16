@@ -119,7 +119,8 @@ int main() {
           c.channel.assign(k, 0);
           for (int a = 0; a < k; ++a) c.channel[a] = a % 2;
           try { c.validate(2); } catch (...) { continue; }
-          Plan plan = make_plan(c, N);
+          PlannerOptions bo; bo.weak_ties = false;
+          Plan plan = make_plan(c, N, bo);
           for (const auto& part : plan.parts) {
             double a = execute(part, faces, &c.channel), b = execute_reference(part, faces, &c.channel);
             ++checked;
@@ -136,7 +137,8 @@ int main() {
             c.d = 2;
             for (int a = 0; a < 4; ++a) c.pos.push_back(flip ? std::vector<int>{pi[a], a} : std::vector<int>{a, pi[a]});
             c.channel = {0, 1, 1, 0};
-            Plan plan = make_plan(c, N);
+            PlannerOptions bo; bo.weak_ties = false;
+          Plan plan = make_plan(c, N, bo);
             for (const auto& part : plan.parts) {
               fcs += part.four_cycle;
               double a = execute(part, faces, &c.channel), b = execute_reference(part, faces, &c.channel);
@@ -148,6 +150,60 @@ int main() {
         if (fcs == 0) { std::printf("FAIL four-cycle kernel never planned\n"); ++bad; }
       }
       std::printf("%s compiled vs reference, d=%d: %d networks, %d mismatches\n", bad ? "FAIL" : "ok  ", d, checked, bad);
+      failures += bad;
+    }
+  }
+
+  // Weak networks with polynomial ties against the weighted sum of block
+  // networks, on random data: every configuration of degree <= 4 in d = 2
+  // (non-square grid), degree <= 3 in d = 3 and degree <= 2 in d = 4.
+  {
+    unsigned seed = 999;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return ((seed >> 8) % 2001) / 1000.0 - 1.0; };
+    for (int d : {1, 2, 3, 4}) {
+      std::vector<Index> vs(d, d <= 2 ? 5 : 3);
+      vs[0] += 1;
+      Index total = 2;
+      for (Index v : vs) total *= v;
+      std::vector<double> Z(static_cast<std::size_t>(total));
+      for (auto& z : Z) z = rnd();
+      Faces faces(Z.data(), vs, 2);
+      std::vector<Index> N;
+      for (Index v : vs) N.push_back(v - 1);
+      PlannerOptions weak_opt, block_opt;
+      weak_opt.weak_min_networks = 1;
+      block_opt.weak_ties = false;
+      const int kmax = d == 1 ? 5 : d == 2 ? 4 : d == 3 ? 3 : 2;
+      int checked = 0, bad = 0, weak_used = 0;
+      for (int k = 1; k <= kmax; ++k) {
+        long per = 1;
+        for (int c = 0; c < d; ++c) per *= (k + 1);
+        long combos = 1;
+        for (int a = 0; a < k; ++a) combos *= per;
+        for (long code = 0; code < combos; ++code) {
+          Config c;
+          c.d = d;
+          long r = code;
+          for (int a = 0; a < k; ++a) {
+            std::vector<int> p(d);
+            for (int cc = 0; cc < d; ++cc) { p[cc] = static_cast<int>(r % (k + 1)) - 1; r /= (k + 1); }
+            c.pos.push_back(p);
+          }
+          c.channel.assign(k, 0);
+          for (int a = 0; a < k; ++a) c.channel[a] = (a * 7 + k) % 2;
+          try { c.validate(2); } catch (...) { continue; }
+          Plan pw = make_plan(c, N, weak_opt), pb = make_plan(c, N, block_opt);
+          weak_used += pw.weak != nullptr;
+          double a = execute(pw, faces, &c.channel), b = execute(pb, faces, &c.channel);
+          ++checked;
+          if (std::fabs(a - b) > 1e-11 * std::max(1.0, std::fabs(b))) {
+            if (bad < 3) std::printf("  mismatch d=%d k=%d: weak %.15g block %.15g\n", d, k, a, b);
+            ++bad;
+          }
+        }
+      }
+      std::printf("%s weak vs block networks, d=%d: %d configurations (%d weak), %d mismatches\n", bad ? "FAIL" : "ok  ", d,
+                  checked, weak_used, bad);
       failures += bad;
     }
   }

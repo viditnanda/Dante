@@ -65,4 +65,28 @@ std::vector<Network> block_networks(const Config& cfg, const std::vector<Index>&
   return out;
 }
 
+Network split_network(const Config& cfg, const std::vector<Index>& N) {
+  const int d = cfg.d;
+  if (static_cast<int>(N.size()) != d) throw std::invalid_argument("grid dimension does not match configuration");
+  const std::vector<int> L = cfg.lengths();
+  Network net;
+  std::vector<std::vector<int>> var_of_level(d);
+  for (int c = 0; c < d; ++c)
+    for (int j = 0; j < L[c]; ++j) {
+      if (j > 0) net.edges.emplace_back(static_cast<int>(net.var_dir.size()) - 1, static_cast<int>(net.var_dir.size()));
+      var_of_level[c].push_back(static_cast<int>(net.var_dir.size()));
+      net.var_dir.push_back(c);
+      net.var_size.push_back(N[c]);
+    }
+  for (int a = 0; a < cfg.degree(); ++a) {
+    Network::Factor f;
+    f.mask = cfg.active_mask(a);
+    f.channel = cfg.channel[a];
+    for (int c = 0; c < d; ++c)
+      if (cfg.pos[a][c] >= 0) f.vars.push_back(var_of_level[c][cfg.pos[a][c]]);
+    net.factors.push_back(std::move(f));
+  }
+  return net;
+}
+
 }  // namespace dante

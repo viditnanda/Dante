@@ -37,7 +37,7 @@ F = dante.coordinates(Xs, list(S), batch=True)             # shape (64, len(S)),
 Milestones M0 and M1 of [DESIGN.md](DESIGN.md) are done.
 
 **Compiled engine (C++20, nanobind).** It runs in any parameter dimension and single-threaded.
-- Weak orders are split into strict block networks.
+- Ties between equal grid indices are handled by one weak network whose intermediates carry polynomials in the in-cell positions (DESIGN §4.1a); configurations with fewer than 16 block patterns, and those that need the four-cycle kernel, use the weighted sum of strict block networks instead.
 - Each network is planned by an exhaustive memoised search over elimination orders (greedy for large networks) and executed with cumulative-sum kernels.
 - Ordered four-cycles go to a streaming kernel that uses O(N²) memory.
 - Plans are cached for the whole process, keyed by the uncoloured configuration and the grid shape, so all colourings of a shape share one plan; planning of individual networks is memoised as well (`dante.plan_cache_info`, `dante.clear_plan_cache`).

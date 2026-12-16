@@ -84,6 +84,20 @@ So the weak sum of D is a weighted sum of strict contractions of merged networks
 
 The paper's alternative route, which extracts the leading coefficient of a polynomial in the refinement factor, is numerically unstable. Only Virgil uses it, as an independent oracle.
 
+### 4.1a One weak network with polynomial ties (default for ≥ 16 block networks)
+
+The block patterns can be avoided altogether. Write a point's coordinate along direction c as (j, u): the cell index j and the position u ∈ [0, 1) inside the cell. Consecutive levels of a word are ordered lexicographically, (j_a, u_a) < (j_b, u_b), so equal cell indices are allowed and resolved by the u's. Every corner field is constant on cells, so nothing but the order depends on the u's, and the exact grid formula is the integral over them.
+
+Contract the finest network (one variable per level) in any elimination order. Eliminating a level x with lower neighbour lo and upper neighbour hi gives, for fixed values of the other indices,
+
+G(j_lo, j_hi) = [j_lo < j_hi] ( Σ_{j_lo < j < j_hi} I(j) + A(j_lo) + B(j_hi) ) + [j_lo = j_hi] C(j_lo),
+
+where p is the product of the operands at cell j of x and I, A, B, C are its integrals in u_x over [0, 1], [u_lo, 1], [0, u_hi] and [u_lo, u_hi]. The results are polynomials in the neighbours' u's, so intermediates carry a small block of polynomial coefficients after their grid axes. Each of I, A, B, C is a fixed sparse map on coefficients (u_x^r integrates to 1/(r+1), or shifts the exponent of u_lo or u_hi by r+1), computed at compile time. The new order edge lo < hi carries the rest of the lexicographic constraint, including u_lo < u_hi when j_lo = j_hi. The 1/b! weights appear automatically; the degree in each u is at most p_c − 1. Linearity lets the kernel take prefix sums of the raw products first and apply each map O(n) times per row.
+
+This replaces ∏_c 2^{p_c − 1} networks by one whose intermediates are larger by the polynomial factor. Measured (one thread, two-core machine, timings noisy to about ±30%): with 4–8 block networks the block patterns are as fast or faster; from 16 on the weak network wins: 2–3× for chain words of lengths 3–4, 6.3× for length 4 at N = 1024 (where the block networks also thrash the cache), 1.4× for the full degree-3 truncation in d = 3 and 2.5× in d = 4. The planner therefore uses the weak network when ∏_c 2^{p_c − 1} ≥ 16 (`PlannerOptions::weak_min_networks`), unless the plan of the finest network ends with the four-cycle kernel, which needs strict orders; those configurations keep the block patterns until the four-cycle kernel is generalised.
+
+Checks: a prototype in exact arithmetic agreed with Virgil on 4,293 (configuration, random elimination order) pairs in d = 1, 2, 3; the C++ test compares the weak and block strategies on every configuration of degree ≤ 5 (d = 1), ≤ 4 (d = 2), ≤ 3 (d = 3) and ≤ 2 (d = 4).
+
 ### 4.2 Strict contraction networks (the IR)
 
 - **Variables:** grid levels, each with a direction and therefore a range of N_c values.
@@ -252,6 +266,8 @@ Virgil also carries the paper's verification scripts:
 
 - **M0** ✅ Virgil, configuration enumeration and canonical forms, and verification scripts.
 - **M1** ✅ Strict engine: block networks, planner (exhaustive ≤ 11 levels, greedy above), cumulative-sum kernels, general d, `float64`, single thread. The streaming form of K5 (O(N³) work, O(N²) memory) was brought forward from M3. Without it the hard degree-4 coordinates built N³ arrays and took 82 s at N = 512; with it they take 1.4 s.
+- **Item 1 (pre-release)** ✅ Process-wide plan cache keyed by uncoloured configuration and grid shape, memoised network planning, compiled plans with reusable scratch buffers, `batch=True`.
+- **Item 2 (pre-release)** ✅ One weak network with polynomial ties (§4.1a).
 - **M2** Merged-network cache and global DAG sharing. Measured priority: a perfect matching of degree 4 has 64 block networks. Most of them reappear across configurations, and they dominate the cost of full truncations (183 coordinates at 256² take 3.9 s).
 - **M3** Dyadic GEMM form of K5 (exponent ω), BLAS when available, and K5 with batch axes for hard cores inside larger networks (degree ≥ 5).
 - **M4** Parallel scheduler, memory cap, deterministic mode.
