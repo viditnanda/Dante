@@ -4,7 +4,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).parent
-SCRIPTS = ["verify_counts.py", "verify_ownership.py", "verify_patterns.py", "verify_scalar_rank.py", "verify_grid.py"]
+SCRIPTS = ["verify_counts.py", "verify_ownership.py", "verify_patterns.py", "verify_scalar_rank.py", "verify_grid.py",
+           "verify_exact_middle.py", "verify_ars_shuffle.py"]
 
 failed = []
 for s in SCRIPTS:

@@ -6,7 +6,8 @@
   after cumulative sums (upper bound N^omega via dyadic matrix products), and
   an arbitrary four-cycle is realised by one hard pattern sum on a grid of
   side 2N+2 (lower bound via Baur--Strassen).
-* The 2413 instance of the paper's Lemma 8.1 is the special case.
+* These are Lemmas 9.1-9.3 and Theorem 9.5 of the paper; the exact-integration
+  versions (Lemma 9.6, Corollary 9.7) are checked in verify_exact_middle.py.
 
 Usage:  python paper/verify_patterns.py
 """
