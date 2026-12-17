@@ -84,6 +84,10 @@ So the weak sum of D is a weighted sum of strict contractions of merged networks
 
 The paper's alternative route, which extracts the leading coefficient of a polynomial in the refinement factor, is numerically unstable. Only Virgil uses it, as an independent oracle.
 
+### 4.5 Threads
+
+`evaluate_many` (cpp/src/evaluate.cpp) splits a call into units: one configuration evaluated on its own, one colour-batched group of a shape, or, in d = 1, the whole Chen signature of an input. Shapes not yet planned are planned in parallel; execution runs in parallel over the inputs of a batch when there are at least as many inputs as threads, and otherwise over the units of each input, largest estimated cost first. A plain pool of `std::thread`s pulls work from an atomic counter (no TBB dependency), and the first exception raised in a worker is rethrown in the caller. Every unit writes its own outputs and runs single-threaded internally, so results are bitwise independent of the number of threads (checked in the C++ tests on 72,953 values, 1 vs 8 threads; CI also runs the C++ tests under ThreadSanitizer). Calls with little work stay on one thread. Thread count: `dante.set_threads`, `DANTE_NUM_THREADS`, default all hardware threads.
+
 ### 4.1b The weak four-cycle
 
 The hard patterns used to pay for ties twice: of the 64 block networks of a degree-4 perfect matching, 16 keep the four-cycle core (every merge of an outer level into a core level) and each is a full N³ kernel call. The weak network instead runs to the core x < y, u < v with polynomial ties and splits the lexicographic sum by cell indices:
@@ -281,6 +285,8 @@ Virgil also carries the paper's verification scripts:
 - **Item 2 (pre-release)** ✅ One weak network with polynomial ties (§4.1a).
 - **Item 3 (pre-release)** ✅ Sharing across colourings: every point gets a channel variable that is never eliminated, so one contraction of an uncoloured shape gives all n^k colourings (used when ≥ 1/4 of them are requested, if no part needs the four-cycle kernel and the largest intermediate stays under `batch_max_doubles`). In d = 1 the Chen recursion replaces the engine for whole signatures. Configurations cross into C++ as one packed int32 array, and `signature` caches its configuration lists.
 - **Item 4 (pre-release)** ✅ Weak four-cycle and a vectorised kernel (§4.1b). Classical BLAS was rejected: the dyadic matrix-product route costs N³ log N with classical products, against N³ for the streaming kernel; the exponent ω needs fast matrix multiplication.
+- **Item 6 (pre-release), measured and shelved.** Memory layout is not where the d ≥ 3 time goes: the heaviest weak steps carry up to 27 polynomial coefficients per cell (three in-cell positions of degree 2). Two remedies were built and measured, and neither is merged. (i) Splitting some directions into block networks and keeping the others weak (per-direction strict edges in the weak compiler; correct on 52,494 forced plans) never beat the better of all-weak and all-blocks in aggregate. (ii) An exhaustive search over all 9! elimination orders of the three slowest d = 3 shapes found orders with only 1.1–2.2× less estimated work than the planner's, too little to pay for a polynomial-aware search over the ~10⁴ shapes of a d = 4 truncation. The d ≥ 3 cost per core is close to what exact tie handling costs.
+- **Item 5 (pre-release)** ✅ Threads (§4.5).
 - **M2** Merged-network cache and global DAG sharing (across shapes; partly superseded by item 3). Measured priority: a perfect matching of degree 4 has 64 block networks. Most of them reappear across configurations, and they dominate the cost of full truncations (183 coordinates at 256² take 3.9 s).
 - **M3** Dyadic GEMM form of K5 (exponent ω), BLAS when available, and K5 with batch axes for hard cores inside larger networks (degree ≥ 5).
 - **M4** Parallel scheduler, memory cap, deterministic mode.

@@ -404,6 +404,39 @@ std::shared_ptr<const BatchPlan> PlanCache::batch(const Config& cfg, const std::
   return batches_.emplace(std::move(k), std::move(bp)).first->second;
 }
 
+namespace {
+std::pair<std::vector<int>, std::vector<Index>> plan_key(const Config& cfg, const std::vector<Index>& N,
+                                                         const PlannerOptions& opt) {
+  auto k = std::make_pair(cfg.shape_key(), N);
+  k.first.push_back(opt.exhaustive_max_vars);
+  k.first.push_back(opt.weak_ties);
+  k.first.push_back(opt.weak_min_networks);
+  return k;
+}
+std::pair<std::vector<int>, std::vector<Index>> batch_key(const Config& cfg, const std::vector<Index>& N, int n,
+                                                          const PlannerOptions& opt) {
+  auto k = std::make_pair(cfg.shape_key(), N);
+  k.first.insert(k.first.end(), {opt.exhaustive_max_vars, opt.weak_ties, opt.weak_min_networks, n,
+                                 static_cast<int>(opt.batch_max_doubles / 1024)});
+  return k;
+}
+}  // namespace
+
+std::shared_ptr<const Plan> PlanCache::find(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt) const {
+  auto k = plan_key(cfg, N, opt);
+  std::lock_guard<std::mutex> g(mu_);
+  auto it = plans_.find(k);
+  return it == plans_.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<const BatchPlan> PlanCache::find_batch(const Config& cfg, const std::vector<Index>& N, int n,
+                                                       const PlannerOptions& opt) const {
+  auto k = batch_key(cfg, N, n, opt);
+  std::lock_guard<std::mutex> g(mu_);
+  auto it = batches_.find(k);
+  return it == batches_.end() ? nullptr : it->second;
+}
+
 std::size_t PlanCache::size() const {
   std::lock_guard<std::mutex> g(mu_);
   return plans_.size();
