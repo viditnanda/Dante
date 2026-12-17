@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -160,6 +161,25 @@ double execute(const NetworkPlan& plan, const Faces& faces, const std::vector<in
 double execute_reference(const NetworkPlan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
 double execute(const Plan& plan, const Faces& faces, const std::vector<int>* channels = nullptr);
 
+// ---------------------------------------------------------------- threads
+
+// Default number of threads: DANTE_NUM_THREADS if set, else 0, meaning all
+// hardware threads.  resolve_threads turns a request (<= 0: the default)
+// into a positive count.
+int& default_threads();
+int resolve_threads(int requested);
+// fn(0), ..., fn(count - 1) on up to `threads` threads, dynamically scheduled;
+// the first exception thrown is rethrown after all threads have joined.
+void parallel_for(std::size_t count, int threads, const std::function<void(std::size_t)>& fn);
+
+// Coordinates of many configurations over B inputs stored consecutively at X
+// (each of vertex shape vshape with n channels, channel fastest):
+// out[b * cfgs.size() + i].  Uses colour batching, the Chen path in d = 1 and
+// threads as described in cpp/src/evaluate.cpp; results do not depend on the
+// number of threads.
+void evaluate_many(const double* X, std::size_t B, const std::vector<Index>& vshape, int n, std::vector<Config>& cfgs,
+                   double* out, int threads = 0);
+
 // Parameter dimension one: every word of length 1..depth of the piecewise
 // linear path through the rows of X (points x n, row-major), by Chen's
 // identity.  out has n + n^2 + ... + n^depth entries, level by level, each
@@ -191,6 +211,10 @@ class PlanCache {
   std::shared_ptr<const Plan> get(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt = {});
   std::shared_ptr<const BatchPlan> batch(const Config& cfg, const std::vector<Index>& N, int n,
                                          const PlannerOptions& opt = {});
+  // Lookups that never plan (nullptr when not cached yet).
+  std::shared_ptr<const Plan> find(const Config& cfg, const std::vector<Index>& N, const PlannerOptions& opt = {}) const;
+  std::shared_ptr<const BatchPlan> find_batch(const Config& cfg, const std::vector<Index>& N, int n,
+                                              const PlannerOptions& opt = {}) const;
   std::size_t size() const;           // number of cached configuration plans
   std::size_t network_size() const;   // number of memoised network plans
   void clear();

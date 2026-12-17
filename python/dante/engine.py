@@ -18,7 +18,7 @@ from . import _core
 from .config import Config, configs
 
 __all__ = ["Engine", "coordinate", "coordinates", "signature", "explain", "cost_exponent",
-           "plan_cache_info", "clear_plan_cache"]
+           "plan_cache_info", "clear_plan_cache", "set_threads", "get_threads"]
 
 
 def _as_input(X, batch: bool = False) -> np.ndarray:
@@ -143,6 +143,20 @@ def signature(X, depth: int, family: str | None = None, *, batch: bool = False) 
     cfgs, encoded = _family(d, depth, n, family)
     vals = _evaluate(X, cfgs, batch, encoded)
     return dict(zip(cfgs, vals.T if batch else vals))
+
+
+def set_threads(threads: int) -> None:
+    """Number of threads used by ``coordinates``, ``coordinate`` and ``signature``.
+
+    0 restores the default: the environment variable ``DANTE_NUM_THREADS`` if
+    set, otherwise all hardware threads.  Results do not depend on it.
+    """
+    _core.set_threads(int(threads))
+
+
+def get_threads() -> int:
+    """Number of threads evaluation will use."""
+    return int(_core.get_threads())
 
 
 def plan_cache_info() -> tuple[int, int]:

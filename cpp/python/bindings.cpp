@@ -102,107 +102,14 @@ nb::ndarray<nb::numpy, double> evaluate_configs(const Array& X, std::vector<dant
   const std::size_t lead = batch ? 1 : 0;
   if (X.ndim() < lead + 2) throw std::invalid_argument("expected grid axes followed by one channel axis");
   const std::size_t B = batch ? X.shape(0) : 1;
-  const int d = static_cast<int>(X.ndim() - lead) - 1;
   std::vector<dante::Index> vshape;
   for (std::size_t j = lead; j + 1 < X.ndim(); ++j) vshape.push_back(static_cast<dante::Index>(X.shape(j)));
   const int n = static_cast<int>(X.shape(X.ndim() - 1));
-  std::size_t slice = static_cast<std::size_t>(n);
-  for (auto v : vshape) slice *= static_cast<std::size_t>(v);
   auto* out = new double[B * m];
   nb::capsule owner(out, [](void* p) noexcept { delete[] static_cast<double*>(p); });
   {
     nb::gil_scoped_release release;
-    std::vector<std::shared_ptr<const dante::Plan>> plans;
-    std::vector<dante::Index> N;
-    for (auto v : vshape) N.push_back(v - 1);
-    for (auto& c : cfgs) c.validate(n);
-    plans.assign(m, nullptr);  // fetched below, only for configurations evaluated one at a time
-    const auto& opt = dante::default_planner_options();
-    // d = 1: Chen's identity gives every word at once; use it when at least a
-    // quarter of the words up to the largest requested length are asked for.
-    bool use_chen = false;
-    int chen_depth = 0;
-    std::vector<dante::Index> chen_index(m, -1);
-    if (d == 1 && opt.colour_batch) {
-      std::size_t asked = 0;
-      for (std::size_t i = 0; i < m; ++i)
-        if (cfgs[i].degree()) {
-          ++asked;
-          chen_depth = std::max(chen_depth, cfgs[i].degree());
-        }
-      double words = 0, lvl = 1;
-      for (int k = 1; k <= chen_depth; ++k) words += (lvl *= n);
-      if (asked && 4.0 * static_cast<double>(asked) >= words && words <= double(1 << 24)) {
-        use_chen = true;
-        std::vector<dante::Index> off(chen_depth + 1, 0);
-        dante::Index sz = 1;
-        for (int k = 1; k <= chen_depth; ++k) {
-          off[k] = k == 1 ? 0 : off[k - 1] + sz;
-          sz *= n;
-        }
-        for (std::size_t i = 0; i < m; ++i) {
-          const int k = cfgs[i].degree();
-          if (!k) continue;
-          std::vector<int> word(k);
-          for (int a = 0; a < k; ++a) word[cfgs[i].pos[a][0]] = cfgs[i].channel[a];
-          dante::Index t = 0;
-          for (int c : word) t = t * n + c;
-          chen_index[i] = off[k] + t;
-        }
-      }
-    }
-    // Group the requested configurations by uncoloured shape.  A group is
-    // evaluated colour-batched (all n^k colourings in one contraction) when it
-    // asks for at least a quarter of them and a batch plan is available.
-    std::map<std::vector<int>, std::vector<std::size_t>> groups;
-    for (std::size_t i = 0; i < m; ++i)
-      if (cfgs[i].degree()) groups[cfgs[i].shape_key()].push_back(i);
-    struct Group {
-      std::shared_ptr<const dante::BatchPlan> bp;
-      std::vector<std::size_t> members;
-    };
-    std::vector<Group> batched;
-    std::vector<char> single(m, 0);
-    for (auto& [key, members] : groups) {
-      if (use_chen) break;
-      const int k = cfgs[members[0]].degree();
-      double total = 1;
-      for (int a = 0; a < k; ++a) total *= n;
-      std::shared_ptr<const dante::BatchPlan> bp;
-      if (opt.colour_batch && n > 1 && 4.0 * static_cast<double>(members.size()) >= total && total <= double(1 << 22))
-        bp = dante::PlanCache::global().batch(cfgs[members[0]], N, n, opt);
-      if (bp && bp->ok)
-        batched.push_back({bp, members});
-      else
-        for (std::size_t i : members) single[i] = 1;
-    }
-    for (std::size_t i = 0; i < m; ++i)
-      if (single[i]) plans[i] = dante::PlanCache::global().get(cfgs[i], N, opt);
-    std::vector<double> buf;
-    for (std::size_t b = 0; b < B; ++b) {
-      if (use_chen) {
-        dante::Index words = 0, lvl = 1;
-        for (int k = 1; k <= chen_depth; ++k) words += (lvl *= n);
-        buf.resize(static_cast<std::size_t>(words));
-        dante::chen_signature(X.data() + b * slice, vshape[0], n, chen_depth, buf.data());
-        for (std::size_t i = 0; i < m; ++i) out[b * m + i] = cfgs[i].degree() ? buf[chen_index[i]] : 1.0;
-        continue;
-      }
-      dante::Faces faces(X.data() + b * slice, vshape, n);
-      for (std::size_t i = 0; i < m; ++i) {
-        if (!cfgs[i].degree()) out[b * m + i] = 1.0;
-        else if (single[i]) out[b * m + i] = dante::execute(*plans[i], faces, &cfgs[i].channel);
-      }
-      for (const auto& g : batched) {
-        buf.resize(static_cast<std::size_t>(g.bp->out_size));
-        dante::execute_batched(*g.bp, faces, buf.data());
-        for (std::size_t i : g.members) {
-          dante::Index o = 0;
-          for (int c : cfgs[i].channel) o = o * n + c;
-          out[b * m + i] = buf[static_cast<std::size_t>(o)];
-        }
-      }
-    }
+    dante::evaluate_many(X.data(), B, vshape, n, cfgs, out);
   }
   if (batch) return nb::ndarray<nb::numpy, double>(out, {B, m}, owner);
   return nb::ndarray<nb::numpy, double>(out, {m}, owner);
@@ -242,6 +149,9 @@ NB_MODULE(_core, m) {
     return nb::make_tuple(c.size(), c.network_size());
   }, "(cached configuration plans, memoised network plans)");
   m.def("clear_plan_cache", [] { dante::PlanCache::global().clear(); });
+  m.def("set_threads", [](int t) { dante::default_threads() = t > 0 ? t : 0; }, "t"_a,
+        "Number of threads for evaluation (0: all hardware threads, or DANTE_NUM_THREADS if set).");
+  m.def("get_threads", [] { return dante::resolve_threads(0); }, "Number of threads evaluation will use.");
   m.def("set_colour_batch", [](bool on) { dante::default_planner_options().colour_batch = on; },
         "Evaluate all colourings of a shape in one contraction when enough of them are requested (default on).");
   m.def("set_weak_ties", [](bool on, int min_networks) {

@@ -3,6 +3,8 @@
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <stdexcept>
 #include <vector>
 
 #include "dante/core.hpp"
@@ -268,6 +270,64 @@ int main() {
                   bad ? "FAIL" : "ok  ", d, checked, bad, unavailable);
       failures += bad;
     }
+  }
+
+  // Threads: evaluate_many gives bitwise identical results on 1 and 8 threads,
+  // over batches and single inputs, with colour batching, the four-cycle and Chen.
+  {
+    unsigned seed = 31337;
+    auto rnd = [&] { seed = seed * 1103515245u + 12345u; return ((seed >> 8) % 2001) / 1000.0 - 1.0; };
+    struct Case { int d; Index side; int n; int kmax; std::size_t B; };
+    int bad = 0, values = 0;
+    for (Case cs : {Case{2, 7, 2, 4, 1}, Case{2, 6, 2, 3, 5}, Case{3, 4, 2, 2, 3}, Case{1, 40, 3, 4, 4}, Case{1, 40, 1, 3, 1}}) {
+      std::vector<Index> vs(cs.d, cs.side + 1);
+      std::size_t slice = cs.n;
+      for (Index v : vs) slice *= v;
+      std::vector<double> Z(slice * cs.B);
+      for (auto& z : Z) z = rnd();
+      std::vector<Config> cfgs;
+      for (int k = 0; k <= cs.kmax; ++k) {
+        long per = 1;
+        for (int c = 0; c < cs.d; ++c) per *= (k + 1);
+        long combos = 1;
+        for (int a = 0; a < k; ++a) combos *= per;
+        for (long code = 0; code < combos; ++code) {
+          Config c;
+          c.d = cs.d;
+          long r = code;
+          for (int a = 0; a < k; ++a) {
+            std::vector<int> p(cs.d);
+            for (int cc = 0; cc < cs.d; ++cc) { p[cc] = static_cast<int>(r % (k + 1)) - 1; r /= (k + 1); }
+            c.pos.push_back(p);
+          }
+          for (long col = 0, tot = 1; col < tot; ++col) {  // every colouring
+            if (col == 0) for (int a = 0; a < k; ++a) tot *= cs.n;
+            c.channel.assign(k, 0);
+            long t = col;
+            for (int a = 0; a < k; ++a) { c.channel[a] = static_cast<int>(t % cs.n); t /= cs.n; }
+            try { c.validate(cs.n); } catch (...) { break; }
+            cfgs.push_back(c);
+          }
+        }
+      }
+      std::vector<double> o1(cfgs.size() * cs.B), o8(cfgs.size() * cs.B);
+      auto c1 = cfgs, c8 = cfgs;
+      evaluate_many(Z.data(), cs.B, vs, cs.n, c1, o1.data(), 1);
+      evaluate_many(Z.data(), cs.B, vs, cs.n, c8, o8.data(), 8);
+      for (std::size_t i = 0; i < o1.size(); ++i) {
+        ++values;
+        if (std::memcmp(&o1[i], &o8[i], sizeof(double)) != 0) ++bad;
+      }
+    }
+    std::printf("%s threads: 1 vs 8 threads, %d values, %d not bitwise identical\n", bad ? "FAIL" : "ok  ", values, bad);
+    failures += bad;
+    // an exception in a worker reaches the caller
+    bool thrown = false;
+    try {
+      parallel_for(100, 4, [](std::size_t i) { if (i == 37) throw std::runtime_error("boom"); });
+    } catch (const std::runtime_error&) { thrown = true; }
+    std::printf("%s threads: worker exception propagated\n", thrown ? "ok  " : "FAIL");
+    failures += !thrown;
   }
 
   std::printf("%s\n", failures ? "FAILURES" : "all passed");
