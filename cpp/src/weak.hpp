@@ -11,6 +11,7 @@
 // strict networks are replaced by a single one.
 #pragma once
 
+#include <stdexcept>
 #include <vector>
 
 #include "dante/core.hpp"
@@ -55,10 +56,35 @@ struct WeakProgram {
   std::vector<Index> out_shape;
   Index out_size = 1;
   double peak = 0;               // largest intermediate, in doubles
+
+  // Four-cycle finish: the four remaining levels x < y (one direction) and
+  // u < v (another) with weak order edges.  Each remaining slot lands in one
+  // of the matrices A(x,u), C(x,v), D(y,u), B(y,v) (targets 0..3), with
+  // polynomial coefficients in the positions of its row and column level,
+  // laid out as [row exponent][column exponent].
+  bool four_cycle = false;
+  struct CoreSlot {
+    int slot;
+    int target;
+    Index rs, cs;                // grid strides along the row and column level (0 = broadcast)
+    Index K;                     // coefficients of the slot
+    std::vector<Index> pmap;     // offset in the target layout, per slot coefficient
+  };
+  std::vector<CoreSlot> core;
+  int dr[4] = {0, 0, 0, 0}, dc[4] = {0, 0, 0, 0};  // degrees of each target in its row / column position
+  Index na = 0, nb = 0;
 };
 
-// `order` eliminates every level of the network (no four-cycle finish).
-WeakProgram compile_weak(const Network& net, const std::vector<int>& order);
+// Thrown by compile_weak when a four-cycle finish would need the position
+// polynomial of one core level in two matrices (the strict part would then not
+// factor); the planner falls back to block networks.
+struct WeakFourCycleUnsupported : std::domain_error {
+  using std::domain_error::domain_error;
+};
+
+// `order` eliminates every level of the network, or every level but the four
+// of `fc` = {x, y, u, v}, which are then summed by the weak four-cycle finish.
+WeakProgram compile_weak(const Network& net, const std::vector<int>& order, const int* fc = nullptr);
 double run_weak(const WeakProgram& prog, const Network& net, const Faces& faces, const std::vector<int>* channels);
 void run_weak_batched(const WeakProgram& prog, const Network& net, const Faces& faces, double* out);
 

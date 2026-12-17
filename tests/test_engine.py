@@ -111,5 +111,5 @@ def test_four_cycle_kernel_both_orientations(rng, shape):
     hard = [c for c in configs(2, 4, family="perfect") if P.is_hard(_pattern(c))]
     assert len(hard) == 16
     for c in hard:
-        assert "four-cycle kernel" in eng.explain(c)
+        assert "four-cycle" in eng.explain(c)
         assert eng.coordinate(c) == pytest.approx(float(virgil.coordinate(X, c, faces)), rel=1e-10, abs=1e-9)
