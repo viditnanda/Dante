@@ -13,7 +13,19 @@
 #include <algorithm>
 #include <vector>
 
-#if defined(__x86_64__) && defined(__linux__) && (defined(__GNUC__) || defined(__clang__)) && !defined(DANTE_NO_CLONES)
+// Function multiversioning resolves through an ifunc, which the dynamic loader
+// runs before a sanitizer runtime has started; sanitized builds get one version.
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+#define DANTE_SANITIZED 1
+#endif
+#endif
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define DANTE_SANITIZED 1
+#endif
+
+#if defined(__x86_64__) && defined(__linux__) && (defined(__GNUC__) || defined(__clang__)) && !defined(DANTE_NO_CLONES) && \
+    !defined(DANTE_SANITIZED)
 #define DANTE_TARGET_CLONES __attribute__((target_clones("avx2", "default")))
 #else
 #define DANTE_TARGET_CLONES
