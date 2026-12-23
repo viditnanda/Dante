@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "dante_sig"
-version = "0.1.0"
+version = "1.0.0"
 description = "Iterated cubical integrals: exact signatures of grid data on cubes of every dimension"
 readme = "README.md"
 license = "MIT"
@@ -14,7 +14,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
 keywords = ["signature", "iterated integrals", "images", "shuffle algebra", "rough paths"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",

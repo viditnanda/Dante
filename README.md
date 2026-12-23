@@ -104,7 +104,7 @@ SignatureTensors.jl are in `bench/compare/`.
 
 ## Not yet included
 
-Gradients (planned for 0.2), sharing of subnetworks across different
+Gradients (planned for a later release), sharing of subnetworks across different
 configurations, the O(N^ω) four-cycle kernel, and an exact rational mode for
 the compiled engine (Virgil provides exact values on small grids). See
 [DESIGN.md](DESIGN.md).

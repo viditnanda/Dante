@@ -6,7 +6,7 @@ authors:
   - family-names: Nanda
     given-names: Vidit
     affiliation: University of Oxford
-version: 0.1.0
+version: 1.0.0
 license: MIT
 repository-code: "https://github.com/viditnanda/Dante"
 keywords:

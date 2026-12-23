@@ -1,6 +1,6 @@
 # Comparisons with other signature software
 
-Measured on 23 December 2026 with Dante 0.1.0 on a two-core x86-64 Linux
+Measured on 23 December 2026 with Dante 1.0.0 on a two-core x86-64 Linux
 machine, Python 3.13, with every library single-threaded
 (`dante.set_threads(1)`, `torch.set_num_threads(1)`). Run
 `python compare_final.py` to reproduce; it needs `iisignature`, `pysiglib`,
