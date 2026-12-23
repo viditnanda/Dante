@@ -1,4 +1,4 @@
-"""Dimensions of the ownership complex and its Euler characteristic (Theorem A(i)).
+"""Dimensions of the ownership complex and its Euler characteristic (Theorem A(ii), Theorem 4.3).
 
 The alternating sum of dim O_j must equal the number of labelled corner-face
 integrals, and O_0 must be k! times the number of directional indices.

@@ -1,4 +1,4 @@
-"""Exact middle levels (Lemma 9.6 and Corollary 9.7 of *Iterated cubical integrals*, v4).
+"""Exact middle levels (Lemma 9.6 and Corollary 9.7 of *Iterated cubical integrals*).
 
 Each core level is a pair (grid index, position in [0,1)), ordered lexicographically.
 Summing out the four outer levels applies, in each summed direction,

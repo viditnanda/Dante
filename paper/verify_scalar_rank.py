@@ -1,6 +1,6 @@
 """Ranks of the expansion of low-order arrangement integrals in the corner basis.
 
-Supports Theorem A: (i) first derivatives span on the square; (ii) the
+Supports Theorem A: (ii) first derivatives span on the square; (iii) the
 order bound ceil(d/2), its sharpness for two channels, and the scalar data in
 dimension three.  Ranks are computed modulo the prime 2^61 - 1.  The matrices
 have integer entries, so a full rank modulo p is a full rank over Q; a

@@ -1,4 +1,4 @@
-"""The length-four dichotomy for weighted pattern sums (Theorem C).
+"""The length-four dichotomy for weighted pattern sums (Theorem D(ii), Theorem 9.5).
 
 * Exactly eight patterns are easy ({pi(1), pi(2)} = {1,2} or {3,4}); they are
   evaluated by O(N^2) cumulative-sum formulas.

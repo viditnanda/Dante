@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use Dante, please cite the paper and the software."
+title: "Dante: iterated cubical integrals of grid data"
+type: software
+authors:
+  - family-names: Nanda
+    given-names: Vidit
+    affiliation: University of Oxford
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/viditnanda/Dante"
+keywords:
+  - signature
+  - iterated integrals
+  - images
+  - shuffle algebra
+# After the first tagged release, add:
+#   doi: <the Zenodo concept DOI>
+#   date-released: <YYYY-MM-DD>
+preferred-citation:
+  type: article
+  title: "Iterated cubical integrals"
+  authors:
+    - family-names: Nanda
+      given-names: Vidit
+  year: 2026
+  # After posting, add:
+  #   identifiers:
+  #     - type: other
+  #       value: "arXiv:XXXX.XXXXX"

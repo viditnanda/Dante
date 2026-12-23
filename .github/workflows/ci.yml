@@ -27,6 +27,10 @@ jobs:
           python paper/verify_ownership.py
           python paper/verify_patterns.py
           python paper/verify_scalar_rank.py --quick
+          python paper/verify_exact_middle.py
+          python paper/verify_ars_shuffle.py
+          python paper/verify_effective.py --quick
+          python paper/verify_ownership_chain.py 3
 
   cpp:
     runs-on: ubuntu-latest
