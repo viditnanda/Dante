@@ -24,7 +24,7 @@ from functools import lru_cache
 from math import comb, factorial
 from typing import Hashable, Iterable, Iterator, Mapping, Sequence
 
-__all__ = ["Config", "configs", "count", "ordered_subset_count"]
+__all__ = ["CornerConfig", "Config", "configs", "count", "ordered_subset_count"]
 
 
 def _sortkey(pt):
@@ -35,8 +35,12 @@ def _sortkey(pt):
 _LETTERS = string.ascii_lowercase + string.ascii_uppercase
 
 
-class Config:
+class CornerConfig:
     """A corner configuration, stored in canonical form.
+
+    Corner configurations index the corner-face integrals, the canonical basis
+    of the algebra of arrangement integrals (see ``dante.ArrangementIntegral``).
+    ``Config`` is an alias.
 
     Parameters
     ----------
@@ -54,9 +58,9 @@ class Config:
     interior, with ``a`` before ``c`` horizontally and ``b`` before ``c``
     vertically.
 
-    >>> Config(["ac", "bc"])
-    Config('ab|cb')
-    >>> print(Config.parse("ac|bc ; a0 b1 c0"))   # points are renamed canonically
+    >>> CornerConfig(["ac", "bc"])
+    CornerConfig('ab|cb')
+    >>> print(CornerConfig.parse("ac|bc ; a0 b1 c0"))   # points are renamed canonically
     ab|cb ; a0 b0 c1
     """
 
@@ -203,17 +207,20 @@ class Config:
 
     def __str__(self) -> str:
         if len(self._pts) > len(_LETTERS):
-            return f"Config(d={self._d}, degree={len(self._pts)})"
+            return f"CornerConfig(d={self._d}, degree={len(self._pts)})"
         words = "|".join("".join(_LETTERS[i] for i in o) for o in self.orders)
         if any(self.channels):
             words += " ; " + " ".join(f"{_LETTERS[i]}{ch}" for i, ch in enumerate(self.channels))
         return words
 
     def __repr__(self) -> str:
-        return f"Config({str(self)!r})"
+        return f"CornerConfig({str(self)!r})"
 
 
 # ---------------------------------------------------------------------- counting
+
+
+Config = CornerConfig
 
 def ordered_subset_count(j: int) -> int:
     """Number of ordered subsets (arrangements) of a j-element set."""
