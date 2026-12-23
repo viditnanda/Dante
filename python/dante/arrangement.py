@@ -261,7 +261,7 @@ class ArrangementIntegral:
 
     # ------------------------------------------------------------------ expansion
     def expand(self) -> dict[CornerConfig, int]:
-        """The expansion in the corner-face basis (Lemma 2.4 of the paper).
+        """The expansion in the corner-face basis (Lemma 2.2 of the paper).
 
         Every coefficient is a positive integer.
         """
