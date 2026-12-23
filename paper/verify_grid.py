@@ -1,4 +1,4 @@
-"""Exact grid integration (Section 7): formula, identities and strict/weak reductions.
+"""Exact grid integration (Section 8, Theorem C(i)): formula, identities, refinement.
 
 * The exact grid formula agrees with an independent evaluation that uses only
   strict sums on refined grids.
@@ -6,7 +6,9 @@
 * Shuffle identities and the diagonal Chen identity hold exactly on
   multilinear interpolants, in dimensions two and three.
 * Perfect-matching coordinates are the exact pattern sums, and strict and
-  exact pattern sums reduce to one another.
+  exact pattern sums are related by refinement (a supplementary check; the
+  paper's exact reductions are Lemma 9.6 and Corollary 9.7, in
+  verify_exact_middle.py).
 
 Usage:  python paper/verify_grid.py
 """
@@ -59,7 +61,7 @@ def main():
                  for k in range(1, kmax + 1) for D in configs(d, k, n))
         check(f"diagonal Chen, d={d}, degree<={kmax}", ok)
 
-    section("Pattern sums and the strict/exact reductions (Lemma 8.5)")
+    section("Pattern sums: strict and exact sums related by refinement")
     for pi in itertools.permutations(range(1, 5)):
         W = [dante.as_exact(rng.integers(-3, 4, (3, 3))) for _ in range(4)]
         ok1 = P.exact_sum(pi, P.strict_from_exact_instance(pi, W)) == P.strict_sum(pi, W)

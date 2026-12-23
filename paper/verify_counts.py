@@ -39,7 +39,7 @@ def witt_counts(d: int, n: int, K: int) -> list[int]:
 
 def main():
     t0 = time.time()
-    section("Basis dimensions (Theorem 2.4)")
+    section("Basis dimensions (Theorem 2.3)")
     d2 = [count(2, k) for k in range(7)]
     check("d=2 scalar dimensions 1,3,9,32,139,729,4515", d2 == [1, 3, 9, 32, 139, 729, 4515], str(d2))
     check("d=2 closed form n^k sum_c c! C(k+c+1, 2c+1)",
