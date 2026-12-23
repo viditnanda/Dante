@@ -1,4 +1,4 @@
-"""The shuffle product in the convention of arXiv:2610.16724 (Remark 3.6 of *Iterated cubical integrals*, v4).
+"""The shuffle product in the convention of arXiv:2610.16724 (Remark 3.6 of *Iterated cubical integrals*).
 
 There, sigma_(w,tau) integrates prod_j d12 X_{w_j}(s_j, t_{tau(j)}) over ordered s and ordered t.
 Their Def. 2.6 prints the permutation of each summand as  lambda o (tau1 |> tau2)^{-1} o pi^{-1}.

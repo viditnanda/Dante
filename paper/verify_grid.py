@@ -1,4 +1,4 @@
-"""Exact grid integration (Section 8, Theorem C(i)): formula, identities, refinement.
+"""Exact grid integration (Section 8, Theorem D(i)): formula, identities, refinement.
 
 * The exact grid formula agrees with an independent evaluation that uses only
   strict sums on refined grids.

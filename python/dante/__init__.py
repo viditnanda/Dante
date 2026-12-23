@@ -13,7 +13,7 @@ from .grid import face_arrays, diagonal_concatenation, refine, from_density, as_
 from . import virgil
 from .engine import Engine, coordinate, coordinates, signature, explain, cost_exponent, plan_cache_info, clear_plan_cache, set_threads, get_threads
 
-__version__ = "0.1.0.dev0"
+__version__ = "1.0.0"
 
 __all__ = [
     "CornerConfig",
