@@ -38,6 +38,7 @@ jobs:
           python paper/verify_ars_shuffle.py
           python paper/verify_effective.py --quick
           python paper/verify_ownership_chain.py 3
+          python paper/verify_invariants.py --quick
 
   cpp:
     runs-on: ubuntu-latest

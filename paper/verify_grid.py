@@ -1,4 +1,4 @@
-"""Exact grid integration (Section 8, Theorem D(i)): formula, identities, refinement.
+"""Exact grid integration (Section 9, Theorem E(i)): formula, identities, refinement.
 
 * The exact grid formula agrees with an independent evaluation that uses only
   strict sums on refined grids.
@@ -7,7 +7,7 @@
   multilinear interpolants, in dimensions two and three.
 * Perfect-matching coordinates are the exact pattern sums, and strict and
   exact pattern sums are related by refinement (a supplementary check; the
-  paper's exact reductions are Lemma 9.6 and Corollary 9.7, in
+  paper's exact reductions are Lemma 10.6 and Corollary 10.7, in
   verify_exact_middle.py).
 
 Usage:  python paper/verify_grid.py

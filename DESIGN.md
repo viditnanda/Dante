@@ -82,7 +82,7 @@ Write each direction's word as a sequence of consecutive nonempty blocks, where 
 
 So the weak sum of D is a weighted sum of strict contractions of merged networks. A merged network is not itself a configuration, since its factors can be pointwise products of fields. However, it is canonicalisable, and the same merged network arises from many configurations. Merged networks are therefore cached globally. This is the main source of sharing (§4.4).
 
-An older route (in v3 of the paper), which extracts the leading coefficient of a polynomial in the refinement factor, is numerically unstable. Only Virgil uses it, as an independent oracle. From v4 the paper handles ties exactly as the engine does, through positions within grid intervals (Lemma 9.6).
+An older route (in v3 of the paper), which extracts the leading coefficient of a polynomial in the refinement factor, is numerically unstable. Only Virgil uses it, as an independent oracle. From v4 the paper handles ties exactly as the engine does, through positions within grid intervals (Lemma 10.6).
 
 ### 4.5 Threads
 
@@ -248,7 +248,7 @@ The C++ API mirrors this with plans exposed explicitly (`Plan`, `Executor`, `Fac
 2. Strict sums on refined grids plus interpolation of the leading coefficient (the strict-to-weak reduction).
 
 Virgil also carries the paper's verification scripts:
-- the ranks of the expansion matrices (Theorem A(i) and (ii) data);
+- the ranks of the expansion matrices (Theorem B data);
 - the Euler characteristics of the ownership complex;
 - the four-cycle reduction for all 16 hard patterns;
 - the closed-form counts.

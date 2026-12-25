@@ -1,4 +1,4 @@
-"""Section 2-3 numbers: basis dimensions, Hilbert series, directional indices, Witt counts.
+"""Section 2 and 4 numbers: basis dimensions, Hilbert series, directional indices, Witt counts.
 
 Usage:  python paper/verify_counts.py
 """

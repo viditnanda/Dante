@@ -1,4 +1,4 @@
-"""Independent chain-level verification of the labelled ownership resolution (Theorem 4.3).
+"""Independent chain-level verification of the labelled ownership resolution (Theorem 5.3).
 
 Written as an independent check during review; it shares no code with Dante.
 

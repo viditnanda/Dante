@@ -1,4 +1,4 @@
-"""The length-four dichotomy for weighted pattern sums (Theorem D(ii), Theorem 9.5).
+"""The length-four dichotomy for weighted pattern sums (Theorem E(ii), Theorem 10.5).
 
 * Exactly eight patterns are easy ({pi(1), pi(2)} = {1,2} or {3,4}); they are
   evaluated by O(N^2) cumulative-sum formulas.
@@ -6,8 +6,8 @@
   after cumulative sums (upper bound N^omega via dyadic matrix products), and
   an arbitrary four-cycle is realised by one hard pattern sum on a grid of
   side 2N+2 (lower bound via Baur--Strassen).
-* These are Lemmas 9.1-9.3 and Theorem 9.5 of the paper; the exact-integration
-  versions (Lemma 9.6, Corollary 9.7) are checked in verify_exact_middle.py.
+* These are Lemmas 10.1-10.3 and Theorem 10.5 of the paper; the exact-integration
+  versions (Lemma 10.6, Corollary 10.7) are checked in verify_exact_middle.py.
 
 Usage:  python paper/verify_patterns.py
 """
