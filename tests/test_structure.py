@@ -16,13 +16,13 @@ def test_ownership_euler_characteristic(k):
 
 @pytest.mark.parametrize("d,k,n", [(2, 1, 1), (2, 2, 1), (2, 2, 2), (2, 3, 1), (3, 1, 1), (3, 2, 1)])
 def test_first_derivatives_span(d, k, n):
-    """Order-1 arrangement integrals span the corner algebra (Theorem A(i); d=3 scalar data)."""
+    """Order-1 arrangement integrals span the corner algebra (Theorem B(i); d=3 scalar data)."""
     rank, dim = expansion.expansion_rank(d, k, 1, n)
     assert rank == dim == count(d, k, n)
 
 
 def test_first_derivatives_fail_for_two_channels_in_dimension_three():
-    """Sharpness (Theorem A(ii)): exactly one dimension is missing at d=3, k=2, n=2."""
+    """Sharpness (Theorem B(ii)): exactly one dimension is missing at d=3, k=2, n=2."""
     rank, dim = expansion.expansion_rank(3, 2, 1, 2)
     assert (rank, dim) == (219, 220)
     assert expansion.expansion_rank(3, 2, 2, 2) == (220, 220)

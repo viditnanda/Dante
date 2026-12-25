@@ -1,4 +1,4 @@
-"""Proposition 3.5: a grid with sum_l l*g_l intervals per direction realises the character variety.
+"""Proposition 4.5: a grid with sum_l l*g_l intervals per direction realises the character variety.
 
 The truncated cubical signature of a multilinear interpolant is a polynomial
 map of its increments (the mixed differences on the corner faces).  Its image
@@ -7,8 +7,8 @@ exactly when its Jacobian has rank D at some point.  For several (d, n, k) this
 script computes, exactly over Q at a random rational point, the rank of the
 Jacobian of all corner-face coordinates of degree <= k on grids with m
 intervals in each direction, finds the least m at which the rank reaches D,
-and checks that it does not exceed the bound sum_l l*g_l of Proposition 3.5.
-The rank never exceeds D, which is a further check of Theorem 3.4.
+and checks that it does not exceed the bound sum_l l*g_l of Proposition 4.5.
+The rank never exceeds D, which is a further check of Theorem 4.4.
 
 Run: python verify_effective.py [--quick]
 """
@@ -82,7 +82,7 @@ def main():
     cases = [(1, 1, 3), (1, 2, 2), (2, 1, 2), (2, 2, 2), (2, 1, 3), (3, 1, 2)]
     if quick:
         cases = cases[:4]
-    section("Least grid realising the character variety (Proposition 3.5)")
+    section("Least grid realising the character variety (Proposition 4.5)")
     rng = random.Random(20261223)
     for d, n, k in cases:
         g = witt_counts(d, n, k)

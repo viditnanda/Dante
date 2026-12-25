@@ -1,4 +1,4 @@
-"""Exact middle levels (Lemma 9.6 and Corollary 9.7 of *Iterated cubical integrals*).
+"""Exact middle levels (Lemma 10.6 and Corollary 10.7 of *Iterated cubical integrals*).
 
 Each core level is a pair (grid index, position in [0,1)), ordered lexicographically.
 Summing out the four outer levels applies, in each summed direction,
@@ -9,7 +9,7 @@ Summing out the four outer levels applies, in each summed direction,
   array, affinely, and the exact (1/b!-weighted) pattern sum equals the ordered
   middle-level sum of the position-averaged arrays (half-weighted cumulative sums)
   plus the tied terms T (x = y or u = v); compared with Virgil's exact sum.
-* Corollary 9.7, lower bound: for each hard pattern, half-weighted cumulative sums
+* Corollary 10.7, lower bound: for each hard pattern, half-weighted cumulative sums
   are inverted by triangular recursions, so an arbitrary weighted four-cycle equals
   one exact pattern sum on a grid of side 2N minus the tied terms T.
 
@@ -29,7 +29,7 @@ HALF = Fr(1, 2)
 
 
 def layout(pi):
-    """Kept levels and summed directions of each point (Lemma 9.1)."""
+    """Kept levels and summed directions of each point (Lemma 10.1)."""
     rank_of = {pi[i]: i for i in range(4)}
     sig = ["x", "x", "y", "y"]
     tau = ["u" if pi[i] <= 2 else "v" for i in range(4)]
@@ -141,7 +141,7 @@ def main():
     random.seed(9)
     t0 = time.time()
 
-    section("Lemma 9.6: exact sum = ordered sum of averaged arrays + tied terms")
+    section("Lemma 10.6: exact sum = ordered sum of averaged arrays + tied terms")
     for pi in itertools.permutations((1, 2, 3, 4)):
         ok = one_position_each(pi)
         for N in (1, 2, 3, 4):
@@ -150,7 +150,7 @@ def main():
             ok &= strict + tied == exact_sum(pi, [np.array(w, dtype=object) for w in W])
         check(f"{''.join(map(str, pi))}: one position per array; identity for N = 1..4", ok)
 
-    section("Corollary 9.7: an arbitrary four-cycle is one exact pattern sum minus T")
+    section("Corollary 10.7: an arbitrary four-cycle is one exact pattern sum minus T")
     N = 2
     for pi in itertools.permutations((1, 2, 3, 4)):
         if not is_hard(pi):
